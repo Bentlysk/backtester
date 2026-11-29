@@ -32,11 +32,11 @@ const Store = {
   async resetPassword(email) { must(await sb.auth.resetPasswordForEmail(email, { redirectTo: here() })); },
   async updatePassword(password) { must(await sb.auth.updateUser({ password })); },
 
-  async listStrategies() { need(); return must(await sb.from('strategies').select('id,name,spec,updated_at').order('updated_at', { ascending: false })); },
+  async listStrategies() { need(); return must(await sb.from('strategies').select('*').order('updated_at', { ascending: false })); },
   async saveStrategy(id, name, spec) {
     need();
     const q = id ? sb.from('strategies').update({ name, spec }).eq('id', id) : sb.from('strategies').insert({ name, spec });
-    return must(await q.select('id,name,spec,updated_at').single());
+    return must(await q.select('*').single());
   },
   async deleteStrategy(id) { need(); must(await sb.from('strategies').delete().eq('id', id)); },
 
@@ -58,6 +58,25 @@ const Store = {
     must(await sb.storage.from('datasets').remove([row.storage_path]));
     must(await sb.from('datasets').delete().eq('id', row.id));
   },
+
+  // Folders for the home page. section is 'strategies' or 'datasets'; parent_id nests them.
+  async listFolders() { need(); return must(await sb.from('folders').select('id,section,name,parent_id').order('name')); },
+  async createFolder(section, name, parent_id) { need(); return must(await sb.from('folders').insert({ section, name, parent_id: parent_id || null }).select('id,section,name,parent_id').single()); },
+  async updateFolder(id, patch) { need(); return must(await sb.from('folders').update(patch).eq('id', id).select('id,section,name,parent_id').single()); },
+  async deleteFolder(id, section, parent_id) {
+    need();
+    // Whatever was inside moves up one level, then the folder goes.
+    const up = parent_id || null;
+    must(await sb.from('folders').update({ parent_id: up }).eq('parent_id', id));
+    must(await sb.from(section).update({ folder_id: up }).eq('folder_id', id));
+    must(await sb.from('folders').delete().eq('id', id));
+  },
+  async moveItem(section, id, folder_id) {
+    need();
+    if (section !== 'strategies' && section !== 'datasets') throw new Error('Unknown section.');
+    must(await sb.from(section).update({ folder_id: folder_id || null }).eq('id', id));
+  },
+  async markTourSeen() { if (sb && user) { try { await sb.auth.updateUser({ data: { tour_done: true } }); } catch (e) {} } },
 
   async deleteAccount(password) {
     need();

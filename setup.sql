@@ -41,6 +41,64 @@ create table if not exists public.runs (
   created_at     timestamptz not null default now()
 );
 
+-- Folders on the home page. Each user makes their own, in either section, and can nest them.
+create table if not exists public.folders (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  section     text not null check (section in ('strategies', 'datasets')),
+  name        text not null check (char_length(name) between 1 and 80),
+  parent_id   uuid,
+  created_at  timestamptz not null default now(),
+  constraint folders_id_user unique (id, user_id),
+  constraint folders_not_own_parent check (parent_id is null or parent_id <> id)
+);
+
+-- Which folder a strategy or CSV sits in (empty = top level).
+alter table public.strategies add column if not exists folder_id uuid;
+alter table public.datasets   add column if not exists folder_id uuid;
+
+-- A folder can only point at a folder that belongs to the same user. If a folder is
+-- deleted anyway, what was inside it drops back to the top level.
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'folders_parent_own') then
+    alter table public.folders add constraint folders_parent_own foreign key (parent_id, user_id)
+      references public.folders (id, user_id) on delete set null (parent_id);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'strategies_folder_own') then
+    alter table public.strategies add constraint strategies_folder_own foreign key (folder_id, user_id)
+      references public.folders (id, user_id) on delete set null (folder_id);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'datasets_folder_own') then
+    alter table public.datasets add constraint datasets_folder_own foreign key (folder_id, user_id)
+      references public.folders (id, user_id) on delete set null (folder_id);
+  end if;
+end $$;
+
+-- A folder stays in its own section and can never end up inside itself.
+create or replace function public.check_folder() returns trigger
+language plpgsql set search_path = '' as $$
+declare p uuid := new.parent_id; psec text; depth integer := 0;
+begin
+  if p is null then return new; end if;
+  select section into psec from public.folders where id = p;
+  if psec is distinct from new.section then
+    raise exception 'A folder can only go inside a folder in the same section.';
+  end if;
+  while p is not null loop
+    if p = new.id then raise exception 'A folder cannot go inside itself.'; end if;
+    depth := depth + 1;
+    if depth > 32 then raise exception 'Folders can be nested up to 32 levels deep.'; end if;
+    select parent_id into p from public.folders where id = p;
+  end loop;
+  return new;
+end $$;
+
+drop trigger if exists folders_check on public.folders;
+create trigger folders_check before insert or update of parent_id, section on public.folders
+  for each row execute function public.check_folder();
+
+create index if not exists folders_user_idx    on public.folders    (user_id, section);
 create index if not exists strategies_user_idx on public.strategies (user_id, updated_at desc);
 create index if not exists datasets_user_idx   on public.datasets   (user_id, created_at desc);
 create index if not exists runs_user_idx       on public.runs       (user_id, created_at desc);
@@ -48,7 +106,13 @@ create index if not exists runs_user_idx       on public.runs       (user_id, cr
 -- keep updated_at current
 create or replace function public.touch_updated_at() returns trigger
 language plpgsql set search_path = '' as $$
-begin new.updated_at := now(); return new; end $$;
+begin
+  -- moving a strategy into a folder is not an edit, so only name and rule changes count
+  if tg_op = 'INSERT' or new.name is distinct from old.name or new.spec is distinct from old.spec then
+    new.updated_at := now();
+  end if;
+  return new;
+end $$;
 
 drop trigger if exists strategies_touch on public.strategies;
 create trigger strategies_touch before update on public.strategies
@@ -72,20 +136,23 @@ drop trigger if exists datasets_limit on public.datasets;
 create trigger datasets_limit before insert on public.datasets for each row execute function public.enforce_row_limit('50');
 drop trigger if exists runs_limit on public.runs;
 create trigger runs_limit before insert on public.runs for each row execute function public.enforce_row_limit('500');
+drop trigger if exists folders_limit on public.folders;
+create trigger folders_limit before insert on public.folders for each row execute function public.enforce_row_limit('300');
 
 -- ---------- row level security: each user sees only their own rows ----------
 
 alter table public.strategies enable row level security;
 alter table public.datasets   enable row level security;
 alter table public.runs       enable row level security;
+alter table public.folders    enable row level security;
 
-revoke all on public.strategies, public.datasets, public.runs from anon;
-grant select, insert, update, delete on public.strategies, public.datasets, public.runs to authenticated;
+revoke all on public.strategies, public.datasets, public.runs, public.folders from anon;
+grant select, insert, update, delete on public.strategies, public.datasets, public.runs, public.folders to authenticated;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['strategies', 'datasets', 'runs'] loop
+  foreach t in array array['strategies', 'datasets', 'runs', 'folders'] loop
     execute format('drop policy if exists "own rows: read" on public.%I', t);
     execute format('drop policy if exists "own rows: add" on public.%I', t);
     execute format('drop policy if exists "own rows: change" on public.%I', t);

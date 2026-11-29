@@ -9,7 +9,9 @@ About 15 minutes. You need the Supabase project you created and your GitHub acco
    that is expected (the script only replaces its own rules so it can be re-run) — click **Run query**.
    You should see "Success. No rows returned".
    **Already ran an earlier version?** Run this new one again: it adds the function behind
-   "Delete my account" and leaves your data alone.
+   "Delete my account" and the home page's folders (a `folders` table and a `folder_id` on
+   strategies and price files), and leaves your data alone. Until it has been run, the home page
+   still works but hides the New folder buttons for signed-in users.
    It creates the tables for strategies, price files and saved results, the private file storage,
    and the rules that let each user see only their own data. Running it again is harmless.
 
@@ -56,7 +58,7 @@ The site will be at **https://tradecaffeine.com/backtester/** (step 3 sets that 
 - `config.js` holds your project URL and *publishable* key. Both are meant to be public.
   Never put the **secret / service_role** key in the site.
 - Limits per account (set in `setup.sql`): 200 strategies, 50 price files, 500 saved results,
-  50 MB per file. Change the numbers in the script and run it again if you need more.
+  300 folders, 50 MB per file. Change the numbers in the script and run it again if you need more.
 - The built-in sample is **simulated** prices (generated, not real market data), so there is nothing
   licensed to redistribute. It is labelled as simulated in the app.
 - `terms.html` and `privacy.html` are drafts written for this app as it works today. Read them, change
