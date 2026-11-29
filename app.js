@@ -1144,10 +1144,10 @@ const TOUR = [
   { view: 'work', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
   { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }
 ];
-let TI = -1, tourT = 0;
+let TI = -1;
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function tourSeen() { try { if (localStorage.getItem(TOUR_KEY)) return true; } catch (e) {} return !!(USER && USER.user_metadata && USER.user_metadata.tour_done); }
-function tourStart() { TI = 0; $('#tour').hidden = false; tourShow(); }
+function tourStart() { TI = 0; TPOS = null; $('#tour').hidden = false; tourShow(); }
 function tourEnd() {
   if (TI < 0) return; TI = -1; $('#tour').hidden = true;
   try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {}
@@ -1160,18 +1160,17 @@ function tourShow() {
   $('#tourStep').textContent = (TI + 1) + ' of ' + TOUR.length; $('#tourTitle').textContent = s.t; $('#tourBody').textContent = s.b;
   $('#tourBack').style.visibility = TI ? '' : 'hidden'; $('#tourNext').textContent = TI === TOUR.length - 1 ? 'Done' : 'Next';
   const el = s.el && document.querySelector(s.el);
-  if (el) { const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({ block: r.height > innerHeight * .8 ? 'start' : 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }); }
-  tourPlace(); clearTimeout(tourT); tourT = setTimeout(tourPlace, reduceMotion() ? 0 : 450);
+  // jump the page instantly, then let the highlight travel to the new spot
+  if (el) { const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({ block: r.height > innerHeight * .8 ? 'start' : 'center', behavior: 'auto' }); }
+  tourAnimate();
   $('#tourNext').focus({ preventScroll: true });
 }
-function tourPlace() {
-  if (TI < 0) return;
-  const s = TOUR[TI], el = s.el && document.querySelector(s.el), hole = $('#tourHole'), card = $('#tourCard');
+// Where the highlight (hole) and the card should sit for the current step, in viewport pixels.
+function tourTarget() {
+  const s = TOUR[TI], el = s.el && document.querySelector(s.el), card = $('#tourCard');
   const vw = document.documentElement.clientWidth, vh = innerHeight, cw = card.offsetWidth, ch = card.offsetHeight, m = 16, pad = 8;
-  if (!el) { hole.classList.add('none'); card.style.left = (vw - cw) / 2 + 'px'; card.style.top = Math.max(m, (vh - ch) / 2) + 'px'; return; }
-  hole.classList.remove('none');
+  if (!el) return { h: { l: vw / 2, t: vh * .45, w: 0, h: 0 }, c: { l: (vw - cw) / 2, t: Math.max(m, (vh - ch) / 2) } };
   const r = el.getBoundingClientRect(), L = Math.max(r.left - pad, 4), T = Math.max(r.top - pad, 4), R = Math.min(r.right + pad, vw - 4), B = Math.min(r.bottom + pad, vh - 4);
-  Object.assign(hole.style, { left: L + 'px', top: T + 'px', width: Math.max(0, R - L) + 'px', height: Math.max(0, B - T) + 'px' });
   const clampY = y => Math.min(Math.max(m, y), vh - ch - m), clampX = x => Math.min(Math.max(m, x), vw - cw - m);
   let top, left;
   if (vh - B >= ch + m + 12) top = B + 12;
@@ -1179,7 +1178,38 @@ function tourPlace() {
   else if (vw - R >= cw + 2 * m) { left = R + 16; top = clampY(T); }
   else if (L >= cw + 2 * m) { left = L - cw - 16; top = clampY(T); }
   else top = vh - ch - m;
-  card.style.left = (left == null ? clampX(L) : left) + 'px'; card.style.top = top + 'px';
+  return { h: { l: L, t: T, w: Math.max(0, R - L), h: Math.max(0, B - T) }, c: { l: left == null ? clampX(L) : left, t: top } };
+}
+let TPOS = null, TANIM = 0;
+function tourApply(p) {
+  Object.assign($('#tourHole').style, { left: p.h.l + 'px', top: p.h.t + 'px', width: p.h.w + 'px', height: p.h.h + 'px', boxShadow: p.h.w < 4 ? '0 0 0 200vmax rgba(0,0,0,.45)' : '' });
+  Object.assign($('#tourCard').style, { left: p.c.l + 'px', top: p.c.t + 'px' });
+}
+function tourPlace() { if (TI < 0 || TANIM) return; TPOS = tourTarget(); tourApply(TPOS); }
+// Slow in, slow out.
+const easeInOut = u => u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+// A gentle arc from a to b: a quadratic curve whose control point sits off the straight line,
+// on the upper side, by a fraction of the distance. Short hops stay nearly straight.
+function arcPath(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), k = d < 60 ? 0 : 0.28;
+  let cx = (a.x + b.x) / 2 - dy * k, cy = (a.y + b.y) / 2 + dx * k;
+  if (cy > (a.y + b.y) / 2) { cx = (a.x + b.x) / 2 + dy * k; cy = (a.y + b.y) / 2 - dx * k; }
+  return u => ({ x: (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * cx + u * u * b.x, y: (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * cy + u * u * b.y });
+}
+function tourAnimate() {
+  cancelAnimationFrame(TANIM); TANIM = 0;
+  const to = tourTarget(), from = TPOS;
+  if (!from || reduceMotion()) { TPOS = to; return tourApply(to); }
+  const ctr = h => ({ x: h.l + h.w / 2, y: h.t + h.h / 2 });
+  const holeArc = arcPath(ctr(from.h), ctr(to.h)), cardArc = arcPath({ x: from.c.l, y: from.c.t }, { x: to.c.l, y: to.c.t });
+  const dist = Math.hypot(ctr(to.h).x - ctr(from.h).x, ctr(to.h).y - ctr(from.h).y), dur = Math.min(900, 450 + dist * .4), t0 = performance.now();
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const frame = now => {
+    const u = easeInOut(Math.min(1, (now - t0) / dur)), hc = holeArc(u), cc = cardArc(u), w = lerp(from.h.w, to.h.w, u), h = lerp(from.h.h, to.h.h, u);
+    tourApply({ h: { l: hc.x - w / 2, t: hc.y - h / 2, w, h }, c: { l: cc.x, t: cc.y } });
+    if (u < 1) TANIM = requestAnimationFrame(frame); else { TANIM = 0; TPOS = to; }
+  };
+  TANIM = requestAnimationFrame(frame);
 }
 $('#tourNext').addEventListener('click', () => { if (TI >= TOUR.length - 1) return tourEnd(); TI++; tourShow(); });
 $('#tourBack').addEventListener('click', () => { if (TI > 0) { TI--; tourShow(); } });
