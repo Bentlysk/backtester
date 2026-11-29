@@ -7,6 +7,7 @@ const fmtNum = (v, d = 2) => !isFinite(v) ? (v === Infinity ? '∞' : '–') : (
 const fmtPct = (v, sign) => !isFinite(v) ? '–' : (sign && v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
 const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
 
+const SAMPLE_FILE = 'sample_simulated_EURUSD_15m.csv', SAMPLE_NAME = 'Simulated sample, 15m (not real prices)';
 let RAW = null, FILE = '', STRAT = null, LAST = null, focusTrade = -1;
 let USER = null, CUR_ID = null, CUR_DS = null;          // signed-in user, open server strategy id, open saved file
 const SV = { strategies: [], datasets: [], runs: [] };   // the user's saved items
@@ -17,8 +18,8 @@ const cond = (left, o, right) => ({ left, op: o, right });
 const baseCosts = { spreadPips: 0.5, commissionPerLot: 5, slippagePips: 0 };
 const PRESETS = {
   nyo: () => ({ name: 'NY open range breakout', costs: { ...baseCosts },
-    session: { tz: 'America/New_York', dayStart: '17:00', days: [1, 2, 3, 4, 5], from: '09:00', to: '12:00', maxTradesPerDay: 1 },
-    ranges: [{ id: 'r1', start: '08:00', minutes: 60 }],
+    session: { tz: 'America/New_York', dayStart: '17:00', days: [1, 2, 3, 4, 5], from: '08:15', to: '12:00', maxTradesPerDay: 1 },
+    ranges: [{ id: 'r1', start: '08:00', minutes: 15 }],
     entry: { long: { match: 'all', conditions: [cond(op('price', { field: 'close' }), 'crossesAbove', op('range', { id: 'r1', side: 'high' }))] },
              short: { match: 'all', conditions: [cond(op('price', { field: 'close' }), 'crossesBelow', op('range', { id: 'r1', side: 'low' }))] } },
     exit: { stop: { type: 'level', long: op('range', { id: 'r1', side: 'low' }), short: op('range', { id: 'r1', side: 'high' }), offsetPips: 1 },
@@ -257,6 +258,7 @@ $('#builder').addEventListener('click', e => {
   else if (b.dataset.applyjson != null) { try { STRAT = BT.normalize(JSON.parse($('#json').value)); CUR_ID = null; renderBuilder(); scheduleRun(); toast('Strategy applied.'); } catch (err) { toast('That JSON could not be read: ' + err.message); } }
 });
 
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
 function busy(b, on) { b.disabled = on; b.style.opacity = on ? .6 : ''; }
 function confirmClick(b, fn) {
   if (b.dataset.armed) { delete b.dataset.armed; fn(); return; }
@@ -290,15 +292,15 @@ function dsLabel(r) { return r.name + (r.symbol ? ' · ' + r.symbol : '') + (r.b
 function renderDataSel() {
   const sel = $('#dsSel'), del = $('#dsDel');
   if (!USER || !SV.datasets.length) { sel.style.display = 'none'; del.style.display = 'none'; return; }
-  const unsaved = !CUR_DS && FILE && !FILE.startsWith('EURUSD 1h sample');
+  const unsaved = !CUR_DS && FILE && FILE !== SAMPLE_NAME;
   sel.innerHTML = (unsaved ? `<option value="" selected>${esc(FILE)} (not saved)</option>` : '') +
-    `<option value="sample"${!CUR_DS && !unsaved ? ' selected' : ''}>Sample: EURUSD 1h, Nov 2026</option>` +
+    `<option value="sample"${!CUR_DS && !unsaved ? ' selected' : ''}>Sample: simulated 15m prices</option>` +
     SV.datasets.map(r => `<option value="${esc(r.id)}"${CUR_DS && CUR_DS.id === r.id ? ' selected' : ''}>${esc(dsLabel(r))}</option>`).join('');
   sel.style.display = ''; del.style.display = CUR_DS ? '' : 'none'; del.textContent = '×'; delete del.dataset.armed;
 }
 $('#dsSel').addEventListener('change', e => {
   const v = e.target.value; if (!v) return;
-  if (v === 'sample') return fetch('sample_eurusd_1h.csv').then(r => r.text()).then(t => useData(BT.parseCSV(t, 'EURUSD 1h sample (Nov 2026)'), 'EURUSD 1h sample (Nov 2026)', null)).catch(() => toast('Could not load the sample.'));
+  if (v === 'sample') return fetch(SAMPLE_FILE).then(r => r.text()).then(t => useData(BT.parseCSV(t, SAMPLE_FILE), SAMPLE_NAME, null)).catch(() => toast('Could not load the sample.'));
   const row = SV.datasets.find(r => r.id === v); if (!row) return;
   toast('Opening ' + row.name + '…');
   Store.downloadDataset(row).then(t => { useData(BT.parseCSV(t, row.name), row.name, row); toast('Opened ' + row.name + '.'); }, err => { toast('Could not open that file: ' + err.message); renderDataSel(); });
@@ -452,43 +454,69 @@ function bindRuns() {
 function renderAccount() {
   const a = $('#acct');
   if (!Store.available()) { a.innerHTML = ''; return; }
-  a.innerHTML = USER ? `<span class="chip" title="Signed in">${esc(USER.email || 'Signed in')}</span><button class="btn small" type="button" id="signOut">Sign out</button>`
+  a.innerHTML = USER ? `<button class="btn link" type="button" id="acctBtn" title="Account settings">${esc(USER.email || 'Account')}</button><button class="btn small" type="button" id="signOut">Sign out</button>`
                      : `<button class="btn primary" type="button" id="signIn">Sign in</button>`;
 }
 $('#acct').addEventListener('click', e => {
   if (e.target.id === 'signIn') openAuth('in');
-  if (e.target.id === 'signOut') Store.signOut().then(() => toast('Signed out.'), err => toast(err.message));
+  if (e.target.id === 'acctBtn') openAuth('account');
+  if (e.target.id === 'signOut') Store.signOut().then(leaveToLanding, err => toast(err.message));
 });
+// After signing out, fade to black and go back to the landing page, which fades in from black.
+function leaveToLanding() {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.documentElement.classList.remove('arrive'); document.documentElement.classList.add('leave');
+  setTimeout(() => { location.href = '/'; }, reduce ? 0 : 350);
+}
 let AUTH_MODE = 'in';
 const AUTH = {
   in: { title: 'Sign in', lead: 'Your strategies, price files and results are saved to your account.', go: 'Sign in', links: [['up', 'Create an account'], ['reset', 'Forgot password?']] },
   up: { title: 'Create an account', lead: 'Use at least 8 characters for your password. We will email you a link to confirm the address.', go: 'Create account', links: [['in', 'I already have an account']] },
   reset: { title: 'Reset your password', lead: 'We will email you a link to choose a new password.', go: 'Send reset link', links: [['in', 'Back to sign in']] },
-  newpw: { title: 'Choose a new password', lead: 'Enter a new password for your account.', go: 'Save password', links: [] }
+  newpw: { title: 'Choose a new password', lead: 'Enter a new password for your account.', go: 'Save password', links: [] },
+  account: { title: 'Your account', lead: '', go: 'Change password', links: [['delete', 'Delete my account']] },
+  delete: { title: 'Delete your account', lead: 'This permanently deletes your account and everything saved to it: strategies, price files and results. It cannot be undone. Enter your password to confirm.', go: 'Delete my account', links: [['account', 'Cancel']] }
 };
 function openAuth(mode, msg) {
   AUTH_MODE = mode; const m = AUTH[mode], dlg = $('#authDlg');
   $('#authTitle').textContent = m.title; $('#authLead').textContent = m.lead; $('#authGo').textContent = m.go; $('#authGo').disabled = false;
-  $('#emailRow').style.display = mode === 'newpw' ? 'none' : ''; $('#authEmail').required = mode !== 'newpw';
-  $('#pwRow').style.display = mode === 'reset' ? 'none' : ''; $('#authPw').required = mode !== 'reset';
-  $('#authPw').autocomplete = mode === 'in' ? 'current-password' : 'new-password'; $('#authPw').value = '';
+  const noEmail = mode === 'newpw' || mode === 'account' || mode === 'delete';
+  $('#emailRow').style.display = noEmail ? 'none' : ''; $('#authEmail').required = !noEmail;
+  $('#pwRow').style.display = mode === 'reset' || mode === 'account' ? 'none' : ''; $('#authPw').required = mode !== 'reset' && mode !== 'account';
+  $('#pwLabel').firstChild.textContent = mode === 'delete' ? 'Your password' : mode === 'newpw' ? 'New password' : 'Password';
+  $('#authPw').autocomplete = mode === 'in' || mode === 'delete' ? 'current-password' : 'new-password'; $('#authPw').value = '';
+  if (mode === 'account') $('#authLead').textContent = 'Signed in as ' + (USER ? USER.email : '') + '. ' + plural(SV.strategies.length, 'strategy', 'strategies') + ', ' + plural(SV.datasets.length, 'price file') + ' and ' + plural(SV.runs.length, 'saved result') + '.';
+  $('#authGo').classList.toggle('danger', mode === 'delete');
+  $('#legal').style.display = mode === 'up' ? '' : 'none';
   $('#authLinks').innerHTML = m.links.map(([k, t]) => `<button class="btn link" type="button" data-mode="${k}">${esc(t)}</button>`).join('');
   const am = $('#authMsg'); am.textContent = msg || ''; am.className = 'dlg-msg';
   if (!dlg.open) dlg.showModal();
-  (mode === 'newpw' ? $('#authPw') : $('#authEmail')).focus();
+  (mode === 'newpw' || mode === 'delete' ? $('#authPw') : mode === 'account' ? $('#authGo') : $('#authEmail')).focus();
 }
 $('#authLinks').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) openAuth(b.dataset.mode); });
 $('#authClose').addEventListener('click', () => $('#authDlg').close());
+$('#authGo').addEventListener('animationend', e => e.currentTarget.classList.remove('nope'));
+// Clicking the dimmed backdrop closes the pop-up, as on the landing page.
+$('#authDlg').addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return;
+  const r = d.querySelector('.card').getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
 $('#authForm').addEventListener('submit', async e => {
   e.preventDefault();
   const email = $('#authEmail').value.trim(), pw = $('#authPw').value, msg = $('#authMsg'), go = $('#authGo');
-  const say = (t, ok) => { msg.textContent = t; msg.className = 'dlg-msg ' + (ok ? 'good' : 'bad'); };
+  const say = (t, ok) => { msg.textContent = t; msg.className = 'dlg-msg'; void msg.offsetWidth; msg.className = 'dlg-msg ' + (ok ? 'good' : 'bad');
+    if (!ok) { go.classList.remove('nope'); void go.offsetWidth; go.classList.add('nope'); } };
   go.disabled = true;
   try {
     if (AUTH_MODE === 'in') { await Store.signIn(email, pw); $('#authDlg').close(); toast('Signed in.'); }
     else if (AUTH_MODE === 'up') { const r = await Store.signUp(email, pw); if (r.needsConfirm) say('Check your inbox for a confirmation link, then sign in here.', true); else { $('#authDlg').close(); toast('Account created.'); } }
     else if (AUTH_MODE === 'reset') { await Store.resetPassword(email); say('If that email has an account, a reset link is on its way.', true); }
     else if (AUTH_MODE === 'newpw') { await Store.updatePassword(pw); $('#authDlg').close(); toast('Password updated.'); }
+    else if (AUTH_MODE === 'account') { openAuth('newpw'); go.disabled = false; return; }
+    else if (AUTH_MODE === 'delete') {
+      say('Deleting your files and account…', true);
+      await Store.deleteAccount(pw);
+      USER = null; renderAccount(); await refreshAll(); $('#authDlg').close(); toast('Your account and everything saved to it have been deleted.');
+    }
   } catch (err) { say(err.message, false); }
   go.disabled = false;
 });
@@ -530,7 +558,8 @@ function axisLabels(minV, maxV, H, padT, padB, fmt, W) {
 function dateTicks(t, a, b, x, H, W) {
   const n = b - a + 1, want = Math.max(2, Math.floor(W / 120)); let out = '';
   for (let k = 0; k < want; k++) { const i = Math.round(a + (n - 1) * (k + 0.5) / want);
-    out += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--mute)">${esc(tzFmt(t[i], { day: 'numeric', month: 'short' }))}</text>`; }
+    const short = t[b] - t[a] < 2.5 * 86400, label = short ? tzFmt(t[i], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : tzFmt(t[i], { day: 'numeric', month: 'short' });
+    out += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--mute)">${esc(label)}</text>`; }
   return out;
 }
 
@@ -610,7 +639,7 @@ function drawPrice(r) {
 
 /* ---------- start ---------- */
 function start(text, name) {
-  RAW = BT.parseCSV(text, name); FILE = name;
+  RAW = BT.parseCSV(text, SAMPLE_FILE); FILE = name;
   let saved = null; try { saved = JSON.parse(localStorage.getItem('bt.current') || 'null'); } catch (e) {}
   STRAT = saved ? BT.normalize(saved) : fromPreset('nyo');
   if (!STRAT.symbol) STRAT.symbol = RAW.symbol || 'EURUSD';
@@ -618,7 +647,7 @@ function start(text, name) {
 }
 renderAccount();
 if (Store.available()) Store.init(onAuth).then(u => { if (u && (!USER || USER.id !== u.id)) onAuth('INITIAL', u); }).catch(err => toast('Accounts are unavailable right now: ' + err.message));
-fetch('sample_eurusd_1h.csv').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
-  .then(t => start(t, 'EURUSD 1h sample (Nov 2026)'))
+fetch(SAMPLE_FILE).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  .then(t => start(t, SAMPLE_NAME))
   .catch(() => { STRAT = fromPreset('nyo'); renderBuilder(); $('#dataChip').textContent = 'Upload a CSV to begin'; $('#results').innerHTML = '<h2>Upload price data</h2><p class="empty">Drop a CSV with time, open, high, low and close columns anywhere on this page, or use Upload CSV. TradingView, MetaTrader and most broker exports work.</p>'; });
 }
