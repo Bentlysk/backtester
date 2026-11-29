@@ -169,6 +169,10 @@ function el(id) { return stage.querySelector(`[data-id="${id}"]`); }
 function place() {
   stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id); n.style.transform = `translate(${p.x}px,${p.y}px)`; });
   stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
+  // hexagonal dot grid that pans and zooms with the bricks
+  const W = 20 * view.z, H = W * Math.sqrt(3);
+  vp.style.backgroundSize = `${W}px ${H}px`;
+  vp.style.backgroundPosition = `${view.x}px ${view.y}px, ${view.x + W / 2}px ${view.y + H / 2}px`;
   drawWires();
 }
 function anchor(id, end) {
