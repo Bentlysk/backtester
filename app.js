@@ -70,8 +70,38 @@ function defOperand(kind) {
 const sel = (path, opts, val, extra = '') => `<select data-k="${path}" ${extra}>` + opts.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(val) ? ' selected' : ''}>${esc(t)}</option>`).join('') + '</select>';
 const num = (path, val, label, step = 'any', min = '') => `<input type="number" data-k="${path}" value="${esc(val)}" step="${step}" ${min !== '' ? `min="${min}"` : ''} aria-label="${esc(label)}" title="${esc(label)}" placeholder="${esc(label)}">`;
 
+// Indicators a strategy can pick up front (New strategy pop-up, or the Strategy section). Picked ones come
+// first in the condition menus and seed new conditions; the engine itself ignores the list.
+const IND = [['sma', 'SMA'], ['ema', 'EMA'], ['rsi', 'RSI'], ['atr', 'ATR'], ['highest', 'Highest high'], ['lowest', 'Lowest low'], ['range', 'Opening range'], ['prevDay', 'Previous day'], ['column', 'CSV columns']];
+const hasCols = () => Object.keys(RAW ? RAW.cols : {}).length > 0;
+const indList = () => IND.filter(i => i[0] !== 'column' || hasCols());
+function kindSel(path, val) {
+  const all = KINDS.filter(k => k[0] !== 'column' || hasCols()), mine = new Set((STRAT && STRAT.indicators) || []);
+  const o = ([v, t]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(t)}</option>`;
+  let inner = all.map(o).join('');
+  if (mine.size) {
+    const basic = all.filter(k => k[0] === 'price' || k[0] === 'value'), a = all.filter(k => mine.has(k[0])), b = all.filter(k => !mine.has(k[0]) && !basic.includes(k));
+    inner = `<optgroup label="Price and numbers">${basic.map(o).join('')}</optgroup>` + (a.length ? `<optgroup label="Your indicators">${a.map(o).join('')}</optgroup>` : '') + (b.length ? `<optgroup label="More">${b.map(o).join('')}</optgroup>` : '');
+  }
+  return `<select data-k="${path}" data-kind aria-label="Value type">${inner}</select>`;
+}
+// Every indicator kind a strategy already uses, in IND order.
+function kindsIn(s) {
+  const out = new Set(), walk = o => { if (!o || typeof o !== 'object') return; if (o.kind) out.add(o.kind); Object.values(o).forEach(walk); };
+  walk(s.entry); walk(s.exit);
+  if (s.exit && [s.exit.stop, s.exit.target, s.exit.trail].some(x => x && x.type === 'atr')) out.add('atr');
+  if (s.ranges && s.ranges.length) out.add('range');
+  return IND.map(i => i[0]).filter(k => out.has(k));
+}
+// A new condition built from the first picked indicator that can stand on its own.
+function starterCond() {
+  const k = ((STRAT && STRAT.indicators) || []).find(k => k !== 'atr' && (k !== 'range' || STRAT.ranges.length) && (k !== 'column' || hasCols()));
+  if (k === 'rsi') return cond(op('rsi', { period: 14 }), 'crossesAbove', op('value', { value: 30 }));
+  return cond(op('price', { field: 'close' }), 'crossesAbove', k ? defOperand(k) : op('sma', { period: 20, source: 'close' }));
+}
+
 function opndHTML(o, path) {
-  let h = `<div class="opnd">` + sel(path + '.kind', KINDS.filter(k => k[0] !== 'column' || Object.keys(RAW ? RAW.cols : {}).length), o.kind, 'data-kind aria-label="Value type"');
+  let h = `<div class="opnd">` + kindSel(path + '.kind', o.kind);
   switch (o.kind) {
     case 'price': h += sel(path + '.field', PRICE_F.map(f => [f, f]), o.field, 'aria-label="Price field"'); break;
     case 'value': h += num(path + '.value', o.value, 'value'); break;
@@ -154,6 +184,7 @@ function renderBuilder() {
     <label class="f span2">Name<input type="text" data-k="name" value="${esc(s.name || '')}"></label>
     <label class="f">Start from a preset<select id="preset"><option value="">Choose…</option>${Object.entries(PRESET_NAMES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
     <label class="f">Trade direction${sel('direction', [['both', 'Long and short'], ['long', 'Long only'], ['short', 'Short only']], s.direction)}</label>
+    <div class="f span2" style="grid-column:1/-1"><span>Indicators (listed first when you add conditions)</span><div class="pills" style="margin:4px 0 0">${indList().map(([k, l]) => `<label class="pill"><input type="checkbox" data-ind="${k}"${(s.indicators || []).includes(k) ? ' checked' : ''}>${esc(l)}</label>`).join('')}</div></div>
   </div></details>
 
   <details class="sec"><summary>Market and costs<span class="sum-note">${esc(s.symbol || '')} · ${fmtNum(s.costs.spreadPips, 1)} pip spread · $${fmtNum(s.costs.commissionPerLot, 2)}/lot</span></summary><div class="fields">
@@ -271,6 +302,7 @@ function onField(e) {
   if (el.id === 'preset' && el.value) { STRAT = fromPreset(el.value); CUR_ID = null; GUEST_CUR = null; focusTrade = -1; renderBuilder(); scheduleRun(); return; }
   if (el.id === 'srvSel') { const r = SV.strategies.find(x => x.id === el.value); if (r) { STRAT = BT.normalize(r.spec); STRAT.name = r.name; CUR_ID = r.id; focusTrade = -1; renderBuilder(); scheduleRun(); toast('Opened “' + r.name + '”.'); } return; }
   if (el.id === 'savedSel' && el.value) { const s = savedList()[el.value]; if (s) { STRAT = BT.normalize(s); CUR_ID = null; GUEST_CUR = el.value; renderBuilder(); scheduleRun(); } return; }
+  if (el.dataset.ind != null) { const on = new Set(STRAT.indicators || []); el.checked ? on.add(el.dataset.ind) : on.delete(el.dataset.ind); STRAT.indicators = IND.map(i => i[0]).filter(k => on.has(k)); renderBuilder(); scheduleRun(); return; }
   if (el.dataset.day != null) { const d = +el.dataset.day, days = new Set(STRAT.session.days); el.checked ? days.add(d) : days.delete(d); STRAT.session.days = [...days].sort(); scheduleRun(); return; }
   if (el.dataset.scl != null) { STRAT.exit.sessionClose = el.checked ? (el.nextElementSibling.value || '16:00') : null; el.nextElementSibling.disabled = !el.checked; scheduleRun(); return; }
   const k = el.dataset.k; if (!k) return;
@@ -287,7 +319,7 @@ $('#builder').addEventListener('input', e => { if (e.target.tagName !== 'SELECT'
 $('#builder').addEventListener('change', onField);
 $('#builder').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.add) { getP(STRAT, b.dataset.add).push(cond(op('price', { field: 'close' }), 'crossesAbove', op('sma', { period: 20, source: 'close' }))); renderBuilder(); scheduleRun(); }
+  if (b.dataset.add) { getP(STRAT, b.dataset.add).push(starterCond()); renderBuilder(); scheduleRun(); }
   else if (b.dataset.del) { const ks = b.dataset.del.split('.'), i = +ks.pop(); getP(STRAT, ks.join('.')).splice(i, 1); renderBuilder(); scheduleRun(); }
   else if (b.dataset.mirror != null) { STRAT.entry.short = BT.mirror(STRAT.entry.long); renderBuilder(); scheduleRun(); toast('Short rules now mirror the long rules.'); }
   else if (b.dataset.addrange != null) { let n = 1; while (STRAT.ranges.some(r => r.id === 'r' + n)) n++; STRAT.ranges.push({ id: 'r' + n, start: '08:00', minutes: 60 }); renderBuilder(); scheduleRun(); }
@@ -362,6 +394,12 @@ function useDataset(id) {
 function openDataPicker() {
   const fs = folders('datasets'), its = items('datasets'), known = new Set(fs.map(f => f.id)), rows = [];
   const fileBtn = (it, depth) => `<li><button type="button" data-use="${esc(it.id)}" class="${it.cur ? 'on' : ''}" style="padding-left:${12 + depth * 20}px"><span class="ic">${I.file}</span>${esc(it.name)}<span class="meta">${esc(it.meta)}</span></button></li>`;
+  const mine = stratFiles();
+  if (mine.length > 1) {
+    rows.push(`<li class="grp">Picked for “${esc(STRAT.name || 'this strategy')}”</li>`);
+    mine.forEach(c => rows.push(fileBtn({ id: c.id, name: c.name, meta: c.meta, cur: c.id === curDsId() }, 0)));
+    rows.push('<li class="grp">All files</li>');
+  }
   rows.push(fileBtn({ id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'not real prices', cur: FILE === SAMPLE_NAME }, 0));
   const walk = (parent, depth) => {
     fs.filter(f => (known.has(f.parent_id) ? f.parent_id : null) === parent).sort(byName).forEach(f => { rows.push(`<li class="grp" style="padding-left:${12 + depth * 20}px"><span class="ic">${I.folder}</span>${esc(f.name)}</li>`); walk(f.id, depth + 1); });
@@ -372,7 +410,7 @@ function openDataPicker() {
   $('#dataList').innerHTML = rows.join(''); $('#dataDlg').showModal();
 }
 $('#dataPick').addEventListener('click', openDataPicker);
-$('#dataList').addEventListener('click', e => { const b = e.target.closest('[data-use]'); if (!b) return; $('#dataDlg').close(); useDataset(b.dataset.use); });
+$('#dataList').addEventListener('click', e => { const b = e.target.closest('[data-use]'); if (!b) return; $('#dataDlg').close(); frontDataset(b.dataset.use); useDataset(b.dataset.use); });
 $('#dataUpload').addEventListener('click', () => { $('#dataDlg').close(); $('#file').click(); });
 
 // File details pop-up: what the file is, where it came from, and renaming it.
@@ -410,8 +448,8 @@ $('#fileForm').addEventListener('submit', async e => {
 });
 $('#fileUse').addEventListener('click', () => { const id = FILE_OPEN; $('#fileDlg').close(); useDataset(id).then(() => showView('work')); });
 $('#fileDel').addEventListener('click', e => confirmClick(e.currentTarget, () => { $('#fileDlg').close(); deleteItem('datasets', FILE_OPEN); }));
-for (const id of ['#fileDlg', '#dataDlg']) {
-  $(id + ' [data-close]').addEventListener('click', () => $(id).close());
+for (const id of ['#fileDlg', '#dataDlg', '#newDlg']) {
+  $(id).querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => $(id).close()));
   $(id).addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
 }
@@ -600,7 +638,7 @@ function openAuth(mode, msg) {
   $('#legal').style.display = mode === 'up' ? '' : 'none';
   $('#authLinks').innerHTML = m.links.map(([k, t]) => `<button class="btn link" type="button" data-mode="${k}">${esc(t)}</button>`).join('');
   const am = $('#authMsg'); am.textContent = msg || ''; am.className = 'dlg-msg';
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open || dlg._closing) dlg.showModal();
   (mode === 'newpw' || mode === 'delete' ? $('#authPw') : mode === 'account' ? $('#authGo') : $('#authEmail')).focus();
 }
 $('#authLinks').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) openAuth(b.dataset.mode); });
@@ -929,7 +967,7 @@ function deleteItem(sec, id) {
     return Store.deleteDataset(row).then(() => { SV.datasets = SV.datasets.filter(r => r.id !== id); if (CUR_DS && CUR_DS.id === id) { CUR_DS = null; FILE = row.name + ' (deleted from account)'; updateChip(LAST); } renderDataSel(); renderHome(); toast('Deleted ' + row.name + ' from your account.'); }, err => toast('Could not delete: ' + err.message)); }
   const i = GUEST_FILES.findIndex(f => f.id === id); if (i >= 0) { const [f] = GUEST_FILES.splice(i, 1); delete GFILE_PLACE[id]; renderHome(); toast('Removed ' + f.name + '.'); }
 }
-function openStrategy(spec, name, id, gkey) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; GUEST_CUR = gkey || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work'); }
+function openStrategy(spec, name, id, gkey) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; GUEST_CUR = gkey || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work'); loadStratData(STRAT); }
 function openItem(sec, id) {
   if (sec === 'strategies') {
     if (USER) { const r = SV.strategies.find(x => x.id === id); if (r) openStrategy(r.spec, r.name, r.id); }
@@ -948,7 +986,7 @@ homeEl.addEventListener('click', e => {
   if (b && b.id === 'openWork') return showView('work');
   if (row && row.querySelector('input.ren')) return;
   const act = b ? b.dataset.act : row ? (row.dataset.kind === 'folder' ? 'toggle' : 'open') : null; if (!act) return;
-  if (act === 'newstrat') { STRAT = fromPreset('blank'); CUR_ID = null; GUEST_CUR = null; focusTrade = -1; renderBuilder(); scheduleRun(); return showView('work'); }
+  if (act === 'newstrat') return openNewStrategy();
   if (act === 'upload') return $('#file').click();
   if (act === 'import') return importLocal(b);
   if (act === 'stats-edit') { STATS_EDIT = !STATS_EDIT; return renderHome(); }
@@ -1125,6 +1163,88 @@ async function importLocal(b) {
   try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (e) {}
   renderHome(); if (ok) toast('Added ' + plural(ok, 'strategy', 'strategies') + ' to your account.');
 }
+
+/* ---------- New strategy pop-up: name, starting point, indicators and which price files ---------- */
+const SAMPLE_LABEL = 'Sample: simulated EURUSD, 15m';
+// The file open in the backtester right now, by the id the pickers use.
+function curDsId() { if (FILE === SAMPLE_NAME) return 'sample'; if (USER) return CUR_DS ? CUR_DS.id : null; const f = GUEST_FILES.find(x => x.data === RAW); return f ? f.id : null; }
+function dataChoices() {
+  return [{ id: 'sample', name: SAMPLE_LABEL, meta: 'Built in · not real prices' }]
+    .concat(items('datasets').map(i => ({ id: i.id, name: i.name, meta: [i.folder ? folderPath(i.folder) : '', i.meta].filter(Boolean).join(' · ') })));
+}
+// The files a strategy was set up with that are still around. A guest's file ids only last one visit, so they must match by name too.
+function stratFiles(s = STRAT) {
+  const all = dataChoices();
+  return ((s && s.datasets) || []).map(d => all.find(c => c.id === d.id && (USER || c.id === 'sample' || c.name === d.name))).filter(Boolean);
+}
+function frontDataset(id) { if (!STRAT || !Array.isArray(STRAT.datasets)) return; const i = STRAT.datasets.findIndex(d => d.id === id); if (i > 0) STRAT.datasets.unshift(STRAT.datasets.splice(i, 1)[0]); }
+function loadStratData(s) { const f = stratFiles(s)[0]; if (f && f.id !== curDsId()) useDataset(f.id); }
+function mineList() {
+  if (USER) return SV.strategies.map(r => ({ id: r.id, name: r.name, spec: rowSpec(r) }));
+  return Object.entries(savedList()).map(([k, v]) => ({ id: k, name: k, spec: Object.assign(clone(v), { name: k }) }));
+}
+function uniqueName(name) { const taken = new Set(mineList().map(m => m.name.toLowerCase())); let n = 2, out = name; while (taken.has(out.toLowerCase())) out = name + ' (' + n++ + ')'; return out; }
+let NEW_NAMED = false;
+function newFrom() { const r = $('#newFrom input:checked'); return r ? r.value : 'scratch'; }
+function newBase() {
+  const f = newFrom();
+  if (f === 'template') return fromPreset($('#newTpl').value);
+  if (f === 'copy') { const m = mineList().find(x => x.id === $('#newCopy').value); if (m) return BT.normalize(clone(m.spec)); }
+  return fromPreset('blank');
+}
+// Picking a template or a strategy to copy fills in its name and the indicators it uses (until the user types a name of their own).
+function newSync() {
+  const f = newFrom();
+  $('#newTplRow').hidden = f !== 'template'; $('#newCopyRow').hidden = f !== 'copy';
+  const base = f === 'scratch' ? null : newBase();
+  if (!NEW_NAMED) $('#newName').value = uniqueName(!base ? 'New strategy' : f === 'copy' ? base.name + ' copy' : base.name);
+  const on = new Set(base ? Array.from(new Set([...(base.indicators || []), ...kindsIn(base)])) : []);
+  $('#newInds').querySelectorAll('input').forEach(i => { i.checked = on.has(i.value); });
+}
+function openNewStrategy() {
+  const mine = mineList(), cur = curDsId(), m = $('#newMsg'); m.textContent = ''; NEW_NAMED = false; NEW_ORDER.length = 0;
+  $('#newFrom').innerHTML = [['scratch', 'From scratch'], ['template', 'From a template']].concat(mine.length ? [['copy', 'Copy one of mine']] : [])
+    .map(([v, l], i) => `<label class="pill"><input type="radio" name="newFrom" value="${v}"${i ? '' : ' checked'}>${esc(l)}</label>`).join('');
+  $('#newTpl').innerHTML = Object.entries(PRESET_NAMES).filter(([k]) => k !== 'blank').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  $('#newCopy').innerHTML = mine.slice().sort(byName).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+  $('#newInds').innerHTML = indList().map(([k, l]) => `<label class="pill"><input type="checkbox" value="${k}">${esc(l)}</label>`).join('');
+  const files = dataChoices();
+  $('#newData').innerHTML = files.map(c => `<li><label><input type="checkbox" value="${esc(c.id)}"${c.id === cur || (!cur && c.id === 'sample') ? ' checked' : ''}><span class="nm">${esc(c.name)}</span><span class="meta">${esc(c.meta)}</span></label></li>`).join('');
+  $('#newDataHint').textContent = files.length > 1 ? 'Pick one or more. The backtester opens on the first one you tick, and the data picker keeps the rest close by.'
+    : USER ? 'Only the sample so far. Upload a CSV from the home page to use your own prices.' : 'Only the sample so far. Upload a CSV to use your own prices; files last until you close the tab unless you sign in.';
+  newSync();
+  $('#newDlg').showModal();
+  const n = $('#newName'); n.focus(); n.select();
+}
+$('#newName').addEventListener('input', () => { NEW_NAMED = true; });
+$('#newFrom').addEventListener('change', newSync);
+$('#newTpl').addEventListener('change', newSync);
+$('#newCopy').addEventListener('change', newSync);
+// Keep the order files were ticked in, so "the first one you tick" is true.
+const NEW_ORDER = [];
+$('#newData').addEventListener('change', e => { const v = e.target.value, i = NEW_ORDER.indexOf(v); if (i >= 0) NEW_ORDER.splice(i, 1); if (e.target.checked) NEW_ORDER.push(v); });
+$('#newForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('#newName').value.trim().slice(0, 120), msg = $('#newMsg'), all = dataChoices();
+  const ticked = [...$('#newData').querySelectorAll('input:checked')].map(i => i.value);
+  // the file that came pre-ticked counts as ticked first, then the rest in the order they were ticked
+  const ids = ticked.filter(v => !NEW_ORDER.includes(v)).concat(NEW_ORDER.filter(v => ticked.includes(v)));
+  const bad = !name ? '#newName' : !ids.length ? '#newData' : null;
+  if (bad) { msg.textContent = !name ? 'Give the strategy a name.' : 'Pick at least one price file.'; const el = $(bad); el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); if (!name) el.focus(); return; }
+  msg.textContent = '';
+  const spec = newBase();
+  spec.name = uniqueName(name);
+  spec.indicators = [...$('#newInds').querySelectorAll('input:checked')].map(i => i.value);
+  spec.datasets = ids.map(id => ({ id, name: (all.find(c => c.id === id) || {}).name || id }));
+  if (newFrom() === 'scratch' && spec.indicators.includes('range') && !spec.ranges.length) spec.ranges.push({ id: 'r1', start: '08:00', minutes: 60 });
+  NEW_ORDER.length = 0;
+  $('#newDlg').close();
+  STRAT = BT.normalize(spec); CUR_ID = null; GUEST_CUR = null; focusTrade = -1;
+  renderBuilder(); scheduleRun(); showView('work');
+  Promise.resolve(saveNow(false, true)).then(() => { if (!SAVE_ERR) toast('Created “' + STRAT.name + '”' + (USER ? ' and saved it to your account.' : ' and saved it in this browser.')); });
+  if (ids[0] !== curDsId()) useDataset(ids[0]);
+});
+['#newName', '#newData'].forEach(id => $(id).addEventListener('animationend', e => e.currentTarget.classList.remove('nope')));
 
 // About opens the landing page's About pop-up right here instead of leaving the backtester.
 $('#aboutLink').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); $('#aboutDlg').showModal(); });

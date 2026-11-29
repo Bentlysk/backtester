@@ -47,6 +47,8 @@ and the paid AI feature (step 3) will produce the same object from plain English
 - `ranges`: named opening ranges. Each day, the high and low of bars that fall wholly inside
   `[start, start + minutes)` in `tz`. Usable once the window has closed.
 - `direction`: `both`, `long` or `short`.
+- `indicators` (optional): indicator kinds picked when the strategy was made, e.g. `["ema","rsi"]`. The builder lists them first in its menus; the engine ignores it.
+- `datasets` (optional): the price files picked for the strategy, as `[{ "id", "name" }]`, first one opened by default. `id` is `sample` for the built-in file. The engine ignores it.
 
 ## Operands
 
