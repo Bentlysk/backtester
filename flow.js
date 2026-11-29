@@ -147,7 +147,8 @@ function brickHTML(id, b) {
 }
 function draw() {
   const sp = SP(), s = S();
-  stage.querySelectorAll('.brick,.space-top').forEach(n => n.remove());
+  // remember each brick's width, so one whose text changes grows or shrinks around its centre instead of jumping
+  const was = {}; stage.querySelectorAll('.brick,.space-top').forEach(n => { was[n.dataset.id] = n.offsetWidth; n.remove(); });
   const title = sp.title || spaceTitle(sp, s);
   const top = document.createElement('div');
   top.className = 'space-top' + (sel === 'space' ? ' sel' : '');
@@ -157,6 +158,10 @@ function draw() {
   const frag = document.createElement('div');
   frag.innerHTML = Object.entries(sp.bricks).map(([id, b]) => brickHTML(id, b)).join('');
   [...frag.children].forEach(n => stage.appendChild(n));
+  stage.querySelectorAll('.brick,.space-top').forEach(n => {
+    const id = n.dataset.id, w0 = was[id], w1 = n.offsetWidth, L = id === 'space' ? sp.layout.space : sp.layout[id];
+    if (w0 && w1 && w0 !== w1 && L) L.x = Math.round(L.x + (w0 - w1) / 2);
+  });
   place(); sizeSpace(); note();
 }
 function pos(id) { const sp = SP(); return id === 'space' ? (sp.layout.space || { x: PAD, y: 24 }) : sp.layout[id] || { x: PAD, y: TOP }; }
@@ -306,7 +311,8 @@ function closeMenu() { const m = root && root.querySelector('.flow-menu'); if (m
 
 /* ---------- the brick editor ---------- */
 function kindSel(path, val) {
-  return `<select data-f="${path}" data-kind aria-label="Value">${api.kinds().map(([v, t]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+  const left = /^operand\./.test(path);       // the thing being tested can't be a plain number
+  return `<select data-f="${path}" data-kind aria-label="Value">${api.kinds().filter(k => !left || k[0] !== 'value' || val === 'value').map(([v, t]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
 }
 const fsel = (path, opts, val, lbl) => `<select data-f="${path}" aria-label="${esc(lbl)}">${opts.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(val) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
 const fnum = (path, val, lbl, step = 'any', min = '') => `<input type="number" data-f="${path}" value="${esc(val)}" step="${step}" ${min !== '' ? `min="${min}"` : ''} aria-label="${esc(lbl)}" title="${esc(lbl)}">`;

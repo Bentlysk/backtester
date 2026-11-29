@@ -382,17 +382,18 @@ function openDataPicker() {
     mine.forEach(c => rows.push(fileBtn({ id: c.id, name: c.name, meta: c.meta, cur: c.id === curDsId() }, 0)));
     rows.push('<li class="grp">All files</li>');
   }
-  rows.push(fileBtn({ id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'not real prices', cur: FILE === SAMPLE_NAME }, 0));
+  if (!sampleHidden()) rows.push(fileBtn({ id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'not real prices', cur: FILE === SAMPLE_NAME }, 0));
   const walk = (parent, depth) => {
     fs.filter(f => (known.has(f.parent_id) ? f.parent_id : null) === parent).sort(byName).forEach(f => { rows.push(`<li class="grp" style="padding-left:${12 + depth * 20}px"><span class="ic">${I.folder}</span>${esc(f.name)}</li>`); walk(f.id, depth + 1); });
     its.filter(i => (known.has(i.folder) ? i.folder : null) === parent).sort(byName).forEach(i => rows.push(fileBtn(i, depth)));
   };
   walk(null, 0);
+  if (sampleHidden()) rows.push(`<li><button type="button" data-restoresample style="padding-left:12px"><span class="ic">${I.file}</span>Bring back the simulated sample<span class="meta">not real prices</span></button></li>`);
   if (!its.length) rows.push(`<li class="grp">${USER ? 'No uploaded files yet.' : 'Files you upload stay until you close the tab. Sign in to keep them.'}</li>`);
   $('#dataList').innerHTML = rows.join(''); $('#dataDlg').showModal();
 }
 $('#dataPick').addEventListener('click', openDataPicker);
-$('#dataList').addEventListener('click', e => { const b = e.target.closest('[data-use]'); if (!b) return; $('#dataDlg').close(); frontDataset(b.dataset.use); useDataset(b.dataset.use); });
+$('#dataList').addEventListener('click', e => { if (e.target.closest('[data-restoresample]')) { $('#dataDlg').close(); return setSampleHidden(false); } const b = e.target.closest('[data-use]'); if (!b) return; $('#dataDlg').close(); frontDataset(b.dataset.use); useDataset(b.dataset.use); });
 $('#dataUpload').addEventListener('click', () => { $('#dataDlg').close(); $('#file').click(); });
 
 // File details pop-up: what the file is, where it came from, and renaming it.
@@ -417,7 +418,7 @@ function openFileDetails(id) {
   $('#fileForm').hidden = !!x.fixed;
   $('#fileFacts').innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   $('#fileUse').textContent = (USER ? CUR_DS && CUR_DS.id === id : id === 'sample' ? FILE === SAMPLE_NAME : it && it.cur) ? 'Open in the backtester' : 'Use in the backtester';
-  $('#fileDel').hidden = !!x.fixed; $('#fileDel').textContent = 'Delete file'; delete $('#fileDel').dataset.armed;
+  $('#fileDel').hidden = !!x.fixed && id !== 'sample'; $('#fileDel').textContent = id === 'sample' ? 'Remove sample' : 'Delete file'; delete $('#fileDel').dataset.armed;
   $('#fileDlg').showModal();
 }
 $('#fileForm').addEventListener('submit', async e => {
@@ -483,14 +484,26 @@ function runNow() {
     if (focusTrade >= LAST.trades.length) focusTrade = -1;
     renderResults(LAST);
     updateChip(LAST);
+    renderSumBar(LAST);
     if (window.Flow) Flow.setCounts(LAST.flow);
   } catch (err) {
     LAST = null;
     if (window.Flow) Flow.setCounts(null);
+    renderSumBar(null, err.message);
     $('#results').innerHTML = `<div class="warn"><p>${esc(err.message)}</p></div>`;
   }
 }
 
+// The strip under the Strategy page: how the strategy does right now, with a way over to Results.
+function renderSumBar(r, err) {
+  const bar = $('#sumBar'); if (!bar) return;
+  if (!r) { bar.innerHTML = `<span class="sb-msg">${esc(err || 'No results yet')}</span><button class="btn small" type="button" data-toresults>See results</button>`; return; }
+  const st = r.stats;
+  bar.innerHTML = `<span class="sb-net ${cls(st.net)}">${st.trades ? fmtMoney(st.net, true) : 'No trades'}</span>
+    <span class="sb-k">${plural(st.trades, 'trade')}</span>${st.trades ? `<span class="sb-k">${fmtPct(st.winRate)} win rate</span><span class="sb-k">PF ${fmtNum(st.profitFactor)}</span><span class="sb-k">Max DD ${fmtPct(-st.maxDDPct)}</span>` : ''}
+    ${r.warnings.length ? `<span class="sb-warn">${plural(r.warnings.length, 'warning')}</span>` : ''}
+    <button class="btn small primary" type="button" data-toresults>See results</button>`;
+}
 function tzFmt(sec, opts) { return new Date(sec * 1000).toLocaleString('en-GB', Object.assign({ timeZone: STRAT.session.tz, hour12: false }, opts)); }
 const fmtWhen = sec => tzFmt(sec, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const priceDigits = () => Math.max(2, Math.round(-Math.log10(STRAT.market.pip)) + 1);
@@ -676,6 +689,8 @@ async function refreshAll() {
     if (!CUR_ID) { let k = ''; try { k = localStorage.getItem('bt.curId') || ''; } catch (e) {} if (SV.strategies.some(r => r.id === k)) CUR_ID = k; }
   }
   renderBuilder(); renderDataSel(); renderHome(); if (LAST) renderResults(LAST);
+  if (sampleHidden() && FILE === SAMPLE_NAME) noData();
+  if (!RAW && SAMPLE_META) { const c = (sampleHidden() ? dataChoices() : [{ id: 'sample' }])[0]; if (c) useDataset(c.id); }
 }
 function onAuth(event, user) {
   const changed = (user && user.id) !== (USER && USER.id);
@@ -850,15 +865,16 @@ function itemRow(sec, it) {
   return `<li role="treeitem"><div class="row item${it.cur ? ' cur' : ''}"${it.fixed ? '' : ' draggable="true"'} data-kind="item" data-id="${esc(it.id)}" data-sec="${sec}" data-folder="${esc(it.folder || '')}">
     <span class="tw none"></span><span class="ic">${sec === 'strategies' ? I.strat : I.file}</span>
     <button class="nm" type="button" data-act="open" title="${sec === 'datasets' ? 'Details for' : 'Open'} ${esc(it.name)}">${esc(it.name)}</button><span class="meta">${esc(it.meta)}</span>
-    <span class="acts">${it.fixed ? '' : (sec === 'datasets' ? ib('details', 'Details and rename', I.pen) : '') + ib('move', 'Move to…', I.move) + ib('del', 'Delete', I.trash)}</span></div></li>`;
+    <span class="acts">${it.fixed ? (it.id === 'sample' ? ib('del', 'Remove the sample', I.trash) : '') : (sec === 'datasets' ? ib('details', 'Details and rename', I.pen) : '') + ib('move', 'Move to…', I.move) + ib('del', 'Delete', I.trash)}</span></div></li>`;
 }
 function secHTML(sec) {
   const S = SECS[sec], its = items(sec), fs = folders(sec), canFold = !USER || FOLDERS_OK;
   const tools = (canFold ? `<button class="btn small" type="button" data-act="newfolder" data-sec="${sec}">New folder</button>` : '') +
     (sec === 'strategies' ? '<button class="btn small primary" type="button" data-act="newstrat">New strategy</button>' : '<button class="btn small primary" type="button" data-act="upload">Upload CSV</button>');
   const note = (USER && LOAD_ERR[sec] ? `<p class="box-note err">Could not load your ${S.many}: ${esc(LOAD_ERR[sec])}</p>` : '') +
+    (sec === 'datasets' && sampleHidden() ? '<p class="box-note">The simulated sample is removed. <button class="btn link" type="button" data-act="restoresample" style="min-height:0">Bring it back</button></p>' : '') +
     (USER && !FOLDERS_OK ? '<p class="box-note">Folders switch on once the database has been updated with the latest setup.sql.</p>' : '');
-  const sample = sec === 'datasets' ? itemRow(sec, { id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'Built in · not real prices', cur: FILE === SAMPLE_NAME, fixed: true }) : '';
+  const sample = sec === 'datasets' && !sampleHidden() ? itemRow(sec, { id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'Built in · not real prices', cur: FILE === SAMPLE_NAME, fixed: true }) : '';
   const local = sec === 'strategies' && USER ? Object.keys(savedList()).length : 0;
   const imp = local ? `<p class="box-note">${plural(local, 'strategy is', 'strategies are')} saved only in this browser. <button class="btn link" type="button" data-act="import" style="min-height:0">Add ${local === 1 ? 'it' : 'them'} to your account</button></p>` : '';
   const empty = its.length || fs.length ? '' : `<li class="empty-note">${sec === 'strategies'
@@ -879,16 +895,26 @@ function renderHome() {
   const r = h.querySelector('input.ren'); if (r) { r.focus(); r.select(); }
 }
 
-function showView(v, push = true) {
-  VIEW = v; const de = document.documentElement;
+// The backtester has two pages: Strategy (#backtest: the flowchart and settings) and Results (#results).
+let TAB = location.hash === '#results' ? 'results' : 'strategy';
+const tabHash = () => TAB === 'results' ? '#results' : '#backtest';
+function showView(v, push = true, tab) {
+  VIEW = v; if (tab) TAB = tab; const de = document.documentElement;
   de.classList.toggle('view-home', v === 'home'); de.classList.toggle('view-work', v === 'work');
-  if (push && (location.hash === '#backtest') !== (v === 'work')) history.pushState(null, '', v === 'work' ? '#backtest' : location.pathname + location.search);
-  document.title = v === 'home' ? 'Caffeine · Home' : 'Caffeine · Backtester';
+  de.classList.toggle('tab-results', v === 'work' && TAB === 'results');
+  const want = v === 'work' ? tabHash() : '';
+  if (push && location.hash !== want) history.pushState(null, '', want || location.pathname + location.search);
+  document.title = v === 'home' ? 'Caffeine · Home' : TAB === 'results' ? 'Caffeine · Results' : 'Caffeine · Strategy';
+  document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === TAB ? 'page' : 'false'));
   if (v === 'home') { renderHome(); if (USER && push) refreshLists(); }
-  if (v === 'work' && window.Flow) Flow.shown();
+  if (v === 'work' && TAB === 'strategy' && window.Flow) Flow.shown();
   scrollTo(0, 0);
 }
-addEventListener('popstate', () => showView(location.hash === '#backtest' ? 'work' : 'home', false));
+const showTab = (t, push = true) => showView('work', push, t);
+addEventListener('popstate', () => { const h = location.hash; showView(h === '#backtest' || h === '#results' ? 'work' : 'home', false, h === '#results' ? 'results' : 'strategy'); });
+document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$('#sumBar').addEventListener('click', e => { if (e.target.closest('[data-toresults]')) showTab('results'); });
+$('#results').addEventListener('click', e => { if (e.target.closest('[data-tostrategy]')) showTab('strategy'); });
 $('#homeLink').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); showView('home'); });
 
 async function newFolder(sec, parent) {
@@ -946,13 +972,14 @@ async function deleteFolder(sec, id) {
   SHUT.delete(id); saveShut(); renderHome(); toast('Deleted the folder “' + f.name + '”. Anything inside moved up a level.');
 }
 function deleteItem(sec, id) {
+  if (sec === 'datasets' && id === 'sample') return setSampleHidden(true);
   if (sec === 'strategies' && USER) return Store.deleteStrategy(id).then(() => { const nm = (SV.strategies.find(r => r.id === id) || {}).name; SV.strategies = SV.strategies.filter(r => r.id !== id); if (CUR_ID === id) CUR_ID = null; renderBuilder(); renderHome(); toast('Deleted “' + nm + '”.'); }, err => toast('Could not delete: ' + err.message));
   if (sec === 'strategies') { const all = savedList(); delete all[id]; try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (e) {} delete G.place['s:' + id]; gSave(); renderBuilder(); renderHome(); return toast('Deleted “' + id + '”.'); }
   if (USER) { const row = SV.datasets.find(r => r.id === id); if (!row) return;
     return Store.deleteDataset(row).then(() => { SV.datasets = SV.datasets.filter(r => r.id !== id); if (CUR_DS && CUR_DS.id === id) { CUR_DS = null; FILE = row.name + ' (deleted from account)'; updateChip(LAST); } renderDataSel(); renderHome(); toast('Deleted ' + row.name + ' from your account.'); }, err => toast('Could not delete: ' + err.message)); }
   const i = GUEST_FILES.findIndex(f => f.id === id); if (i >= 0) { const [f] = GUEST_FILES.splice(i, 1); delete GFILE_PLACE[id]; renderHome(); toast('Removed ' + f.name + '.'); }
 }
-function openStrategy(spec, name, id, gkey) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; GUEST_CUR = gkey || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work'); loadStratData(STRAT); }
+function openStrategy(spec, name, id, gkey) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; GUEST_CUR = gkey || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work', true, 'strategy'); loadStratData(STRAT); }
 function openItem(sec, id) {
   if (sec === 'strategies') {
     return openStratDetails(id);
@@ -971,6 +998,7 @@ homeEl.addEventListener('click', e => {
   const act = b ? b.dataset.act : row ? (row.dataset.kind === 'folder' ? 'toggle' : 'open') : null; if (!act) return;
   if (act === 'newstrat') return openNewStrategy();
   if (act === 'upload') return $('#file').click();
+  if (act === 'restoresample') return setSampleHidden(false);
   if (act === 'import') return importLocal(b);
   if (act === 'stats-edit') { STATS_EDIT = !STATS_EDIT; return renderHome(); }
   if (act === 'stats-open') { const k = b.dataset.id; if (k === '__cur') return showView('work'); return openItem('strategies', k); }
@@ -1149,10 +1177,29 @@ async function importLocal(b) {
 
 /* ---------- New strategy pop-up: name, starting point, indicators and which price files ---------- */
 const SAMPLE_LABEL = 'Sample: simulated EURUSD, 15m';
+// The built-in sample can be removed. It is only hidden (it ships with the site), remembered in this browser
+// and, when signed in, on the account, and it can be brought back from Your price data or the file picker.
+const SAMPLE_KEY = 'caffeine.sample.hidden';
+function sampleHidden() { try { if (localStorage.getItem(SAMPLE_KEY) === '1') return true; } catch (e) {} return !!(USER && USER.user_metadata && USER.user_metadata.sample_hidden); }
+function setSampleHidden(on) {
+  try { on ? localStorage.setItem(SAMPLE_KEY, '1') : localStorage.removeItem(SAMPLE_KEY); } catch (e) {}
+  if (USER) { USER.user_metadata = Object.assign({}, USER.user_metadata, { sample_hidden: on }); Store.setPrefs({ sample_hidden: on }); }
+  if (on && FILE === SAMPLE_NAME) { const next = dataChoices()[0]; if (next) useDataset(next.id); else noData(); }
+  if (!on && !RAW) useDataset('sample');
+  renderDataSel(); renderHome();
+  toast(on ? 'Removed the simulated sample. You can bring it back under Your price data.' : 'The simulated sample is back.');
+}
+// Nothing to test on: no sample and no file picked yet.
+function noData() {
+  RAW = null; FILE = ''; LAST = null;
+  $('#dataChip').textContent = 'Upload a CSV to begin';
+  $('#results').innerHTML = '<h2>Upload price data</h2><p class="empty">Drop a CSV with time, open, high, low and close columns anywhere on this page, or use Upload CSV. TradingView, MetaTrader and most broker exports work.</p>';
+  renderSumBar(null, 'No price data yet'); if (window.Flow) Flow.setCounts(null);
+}
 // The file open in the backtester right now, by the id the pickers use.
 function curDsId() { if (FILE === SAMPLE_NAME) return 'sample'; if (USER) return CUR_DS ? CUR_DS.id : null; const f = GUEST_FILES.find(x => x.data === RAW); return f ? f.id : null; }
 function dataChoices() {
-  return [{ id: 'sample', name: SAMPLE_LABEL, meta: 'Built in · not real prices' }]
+  return (sampleHidden() ? [] : [{ id: 'sample', name: SAMPLE_LABEL, meta: 'Built in · not real prices' }])
     .concat(items('datasets').map(i => ({ id: i.id, name: i.name, meta: [i.folder ? folderPath(i.folder) : '', i.meta].filter(Boolean).join(' · ') })));
 }
 // The files a strategy was set up with that are still around. A guest's file ids only last one visit, so they must match by name too.
@@ -1223,7 +1270,7 @@ $('#newForm').addEventListener('submit', e => {
   NEW_ORDER.length = 0;
   $('#newDlg').close();
   STRAT = BT.normalize(spec); CUR_ID = null; GUEST_CUR = null; focusTrade = -1;
-  renderBuilder(); scheduleRun(); showView('work');
+  renderBuilder(); scheduleRun(); showView('work', true, 'strategy');
   Promise.resolve(saveNow(false, true)).then(() => { if (!SAVE_ERR) toast('Created “' + STRAT.name + '”' + (USER ? ' and saved it to your account.' : ' and saved it in this browser.')); });
   if (ids[0] !== curDsId()) useDataset(ids[0]);
 });
@@ -1316,9 +1363,9 @@ const TOUR = [
   { view: 'home', el: '#sec-datasets', t: 'Your price data', b: 'Upload CSVs exported from TradingView, MetaTrader or your broker, and sort them into folders the same way. A simulated sample is always here to practise on.' },
   { view: 'home', el: '#sec-stats', t: 'Compare at a glance', b: 'Pick which strategies and which numbers to show here. Each one is run on the price data you have open, so you can compare them side by side.' },
   { view: 'home', el: '#openWork', t: 'Open the backtester', b: 'Pick up where you left off, or click a strategy to open it. Clicking a CSV shows its details, where you can rename it or use it.' },
-  { view: 'work', el: '#flow', t: 'Build the flowchart', b: 'The space is your primary condition, like an opening range. Inside it, connect bricks top to bottom: an indicator, branches such as above 50, and an action like Buy. Click + under any brick to add the next one, and drag bricks to move them.' },
-  { view: 'work', el: '#builder', t: 'Set the rest', b: 'Session, stops, targets and position size live here. Every change re-runs the test straight away.' },
-  { view: 'work', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
+  { view: 'work', tab: 'strategy', el: '#flow', t: 'Build the flowchart', b: 'The space is your primary condition, like an opening range. Inside it, connect bricks top to bottom: an indicator, branches such as above 50, and an action like Buy. Click + under any brick to add the next one, and drag bricks to move them.' },
+  { view: 'work', tab: 'strategy', el: '#builder', t: 'Set the rest', b: 'Session, stops, targets and position size live here. Every change re-runs the test, and the bar at the bottom shows how it does.' },
+  { view: 'work', tab: 'results', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
   { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }
 ];
 let TI = -1;
@@ -1333,7 +1380,7 @@ function tourEnd() {
   const tb = $('#tourBtn'); if (tb) tb.focus();
 }
 function tourShow() {
-  const s = TOUR[TI]; if (VIEW !== s.view) showView(s.view);
+  const s = TOUR[TI]; if (VIEW !== s.view || (s.tab && s.tab !== TAB)) showView(s.view, true, s.tab);
   $('#tourStep').textContent = (TI + 1) + ' of ' + TOUR.length; $('#tourTitle').textContent = s.t; $('#tourBody').textContent = s.b;
   $('#tourBack').style.visibility = TI ? '' : 'hidden'; $('#tourNext').textContent = TI === TOUR.length - 1 ? 'Done' : 'Next';
   const el = s.el && document.querySelector(s.el);
@@ -1414,7 +1461,9 @@ function start(text, name) {
   STRAT = saved ? BT.normalize(saved) : fromPreset('nyo');
   if (!STRAT.symbol) STRAT.symbol = RAW.symbol || 'EURUSD';
   if (savedList()[STRAT.name]) GUEST_CUR = STRAT.name;
-  setupDataBar(); renderBuilder(); renderDataSel(); runNow(); renderHome();
+  setupDataBar(); renderBuilder(); renderDataSel();
+  if (sampleHidden()) noData(); else runNow();
+  renderHome();
 }
 Flow.mount($('#flow'), {
   get: () => STRAT,

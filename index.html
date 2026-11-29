@@ -236,6 +236,25 @@ dialog #authGo{margin-top:4px}
   .flow-ed .btn,.flow-ed select,.flow-ed input{min-height:44px}
 }
 @keyframes sheet{from{transform:translateY(100%)}}
+/* ---------- two pages: Strategy (flowchart + settings) and Results ---------- */
+.tabs{display:none;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px}
+.view-work .tabs{display:flex}
+.tabs button{border:0;background:none;border-radius:999px;min-height:32px;padding:4px 16px;font-size:14px;color:var(--mute);transition:background-color .2s,color .2s}
+.tabs button:hover{color:var(--ink)}
+.tabs button[aria-current=page]{background:var(--ink);color:var(--bg)}
+.view-work .grid{grid-template-columns:minmax(0,1fr)}
+.view-work .builder{position:static;max-height:none;overflow:visible;border-right:0;background:none;padding:8px clamp(18px,3vw,32px) 96px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:0 clamp(20px,3vw,40px);align-items:start}
+.view-work .builder>.savebar{grid-column:1/-1;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px)}
+.view-work .builder>details.sec{border:1px solid var(--line);border-radius:14px;padding:4px 16px;margin-top:14px;background:var(--panel)}
+.view-work:not(.tab-results) #results{display:none}
+.tab-results #flow,.tab-results #builder,.tab-results #sumBar{display:none}
+.tab-results .results{max-width:1280px;margin:0 auto;width:100%}
+.sumbar{position:sticky;bottom:12px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;width:max-content;max-width:calc(100% - 32px);margin:-72px auto 16px;padding:8px 8px 8px 20px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);box-shadow:0 8px 28px color-mix(in srgb,var(--ink) 12%,transparent);font-size:14px}
+.sumbar:empty{display:none}
+.sb-net{font-weight:500;font-variant-numeric:tabular-nums}
+.sb-k,.sb-msg{color:var(--mute);font-variant-numeric:tabular-nums}
+.sb-warn{color:var(--down)}
+@media (max-width:700px){.sumbar{border-radius:18px;gap:4px 12px;padding:8px 8px 8px 14px}.sumbar .sb-k:nth-of-type(n+3){display:none}.top h1{flex:1 0 auto}}
 /* ---------- views: home (folders) and the backtester itself ---------- */
 .crumb{display:none;color:var(--mute);font-weight:400;margin-left:10px}
 .crumb::before{content:"/";margin-right:10px;color:var(--line)}
@@ -400,12 +419,13 @@ dialog #authGo{margin-top:4px}
 @keyframes leave{from{opacity:0}}
 .arrive #curtain{animation-duration:.4s!important}}
 </style>
-<script>document.documentElement.classList.add(location.hash==='#backtest'?'view-work':'view-home');try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
+<script>document.documentElement.classList.add(location.hash==='#backtest'||location.hash==='#results'?'view-work':'view-home');if(location.hash==='#results')document.documentElement.classList.add('tab-results');try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
 </head>
 <body>
 <div id="curtain" aria-hidden="true"></div>
 <header class="top">
   <h1><a href="./" id="homeLink" title="Your home">Caffeine</a><span class="crumb" id="crumb" aria-hidden="true">Backtester</span></h1>
+  <nav class="tabs" id="workTabs" aria-label="Backtester pages"><button type="button" data-tab="strategy">Strategy</button><button type="button" data-tab="results">Results</button></nav>
   <div class="data">
     <span class="chip" id="dataChip">Loading sample data…</span>
     <label class="chip">From <input type="date" id="from" style="width:auto;min-height:36px"></label>
@@ -424,6 +444,7 @@ dialog #authGo{margin-top:4px}
   <section class="flow" id="flow" aria-label="Strategy flowchart"></section>
   <aside class="builder" id="builder" aria-label="Strategy settings"></aside>
   <section class="results" id="results" aria-live="polite"></section>
+  <div class="sumbar" id="sumBar" role="status" aria-label="Current results"></div>
 </main>
 
 <footer class="sitefoot">
