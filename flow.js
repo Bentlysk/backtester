@@ -170,9 +170,10 @@ function place() {
   stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id); n.style.transform = `translate(${p.x}px,${p.y}px)`; });
   stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
   // hexagonal dot grid that pans and zooms with the bricks
-  const W = 20 * view.z, H = W * Math.sqrt(3);
+  // Honeycomb: dots only on hexagon corners (edge d), four per tile, no dot in a hexagon's middle.
+  const d = 24 * view.z, W = d * Math.sqrt(3), H = 3 * d, x = view.x, y = view.y;
   vp.style.backgroundSize = `${W}px ${H}px`;
-  vp.style.backgroundPosition = `${view.x}px ${view.y}px, ${view.x + W / 2}px ${view.y + H / 2}px`;
+  vp.style.backgroundPosition = [[0, d], [0, 2 * d], [W / 2, d / 2], [W / 2, 2.5 * d]].map(([a, b]) => `${x + a}px ${y + b}px`).join(', ');
   drawWires();
 }
 function anchor(id, end) {
