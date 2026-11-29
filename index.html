@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strategy Backtester</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a precise working tool; numbers first, nothing decorative.
+   IDEA: a trader's ledger page: the result leads, the rules sit beside it like a form.
+   PICTURE: the equity curve and the price chart with every trade marked.
+   COLOUR and TYPE: white, ink, slate for gains, red for losses; Source Serif 4 titles, Inter body.
+   LAYOUT: data bar on top, rule builder left, results right; stacks to results then rules on a phone. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e9eef0);--mute:light-dark(#5d6670,#93a3ad);
+  --line:light-dark(#dfe5e8,#24333b);--panel:light-dark(#f3f7f9,#15232a);--field:light-dark(#ffffff,#0c1418);
+  --up:light-dark(#2e6f8e,#6fb4d4);--down:light-dark(#e3120b,#ff6b5e);--accent:light-dark(#e3120b,#ff6b5e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Source Serif 4",Georgia,serif;font-weight:600;margin:0;line-height:1.1;text-wrap:balance}
+h1{font-size:28px}h2{font-size:20px}
+.num,td.n,.kpi b{font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--up);outline-offset:2px}
+
+.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:16px max(3vw,16px);border-bottom:1px solid var(--line)}
+.top .tab{width:10px;height:28px;background:var(--accent)}
+.data{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-left:auto}
+.chip{font-size:13px;color:var(--mute);white-space:nowrap}
+.chip b{color:var(--ink);font-weight:600}
+#dataChip{white-space:normal}
+.btn{min-height:40px;padding:8px 14px;border:1px solid var(--line);background:var(--field);border-radius:6px;white-space:nowrap}
+.btn:hover{border-color:var(--mute)}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.btn.small{min-height:34px;padding:4px 10px;font-size:13px}
+.btn.link{border:0;background:none;color:var(--up);padding:4px 6px;min-height:34px}
+.btn.x{border:0;background:none;color:var(--mute);font-size:18px;line-height:1;padding:4px 8px;min-height:34px}
+
+.grid{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:0;align-items:start}
+.builder{border-right:1px solid var(--line);padding:8px max(2vw,16px) 40px;max-height:calc(100vh - 77px);overflow:auto;position:sticky;top:0}
+.results{padding:20px max(3vw,16px) 40px}
+
+details.sec{border-bottom:1px solid var(--line);padding:6px 0}
+details.sec>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;min-height:44px;font-weight:600}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec>summary::after{content:"+";color:var(--mute);font-weight:400;font-size:20px}
+details.sec[open]>summary::after{content:"–"}
+.sum-note{font-weight:400;color:var(--mute);font-size:13px;margin-left:auto;margin-right:12px;text-align:right}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;padding:4px 0 12px}
+.fields.one{grid-template-columns:minmax(0,1fr)}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+label.f.span2{grid-column:span 2}
+input[type=number],input[type=text],input[type=time],input[type=date],select,textarea{min-height:40px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--field);font-size:16px;width:100%}
+input[type=number]{font-variant-numeric:tabular-nums}
+textarea{min-height:140px;font:13px/1.4 ui-monospace,Menlo,monospace}
+.check{display:flex;align-items:center;gap:8px;min-height:40px;font-size:14px;color:var(--ink)}
+.check input{width:18px;height:18px}
+.days{display:flex;flex-wrap:wrap;gap:6px}
+.days label{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:40px;border:1px solid var(--line);border-radius:6px;font-size:13px;cursor:pointer}
+.days input{position:absolute;opacity:0;pointer-events:none}
+.days label:has(input:checked){background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+.rule{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);margin-bottom:8px}
+.rule-top{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.opnd{display:flex;flex-wrap:wrap;gap:6px}
+.opnd select{width:auto;flex:1 1 130px}
+.opnd input{width:76px;flex:0 0 76px}
+.opsel{font-weight:600}
+.ago{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mute);white-space:nowrap}
+.ago input{width:60px;flex:0 0 60px}
+.match{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);padding:2px 0 8px}
+.match select{width:auto}
+.row-actions{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:10px}
+.hint{font-size:13px;color:var(--mute);margin:0 0 10px}
+
+.warn{border-left:3px solid var(--accent);background:var(--panel);padding:10px 14px;margin:0 0 16px;font-size:14px}
+.warn p{margin:2px 0}
+.headline{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:14px}
+.headline .big{font-family:"Source Serif 4",Georgia,serif;font-size:clamp(32px,4vw,48px);font-weight:600;line-height:1}
+.pos{color:var(--up)}.neg{color:var(--down)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-bottom:20px}
+.kpi{background:var(--bg);padding:10px 12px}
+.kpi span{display:block;font-size:13px;color:var(--mute)}
+.kpi b{font-size:20px;font-weight:600}
+.panel-title{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:18px 0 8px;flex-wrap:wrap}
+.panel-title .chip{white-space:normal}
+.fig{position:relative;min-height:260px;border:1px solid var(--line);border-radius:4px}
+.fig.small{min-height:90px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;padding:5px 8px;border-radius:4px;white-space:nowrap;opacity:0;transition:opacity .1s;z-index:2}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 24px;margin:8px 0}
+.stats div{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:7px 0;font-size:14px}
+.stats div span{color:var(--mute)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--mute);font-weight:500;position:sticky;top:0;background:var(--bg)}
+td.n,th.n{text-align:right}
+tbody tr{cursor:pointer}
+tbody tr:hover,tbody tr.sel{background:var(--panel)}
+.foot{font-size:13px;color:var(--mute);margin-top:18px;max-width:70ch}
+.drop{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 85%,transparent);display:none;align-items:center;justify-content:center;font-family:"Source Serif 4",Georgia,serif;font-size:28px;z-index:9;border:3px dashed var(--up)}
+.drop.on{display:flex}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:6px;font-size:14px;opacity:0;transition:opacity .2s;z-index:10;pointer-events:none}
+.toast.on{opacity:1}
+.empty{padding:40px 0;color:var(--mute)}
+.acct{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;order:1}
+.top .data{order:2;flex-basis:100%;margin-left:0}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:22px;width:min(400px,calc(100vw - 32px))}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog form{display:flex;flex-direction:column;gap:12px}
+.dlg-top{display:flex;justify-content:space-between;align-items:center}
+.dlg-msg{margin:0;font-size:14px;min-height:1.2em}
+.dlg-msg.bad{color:var(--down)}.dlg-msg.good{color:var(--up)}
+.dlg-links{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.runs td.n,.runs th.n{text-align:right}
+@media(max-width:900px){
+  .grid{grid-template-columns:minmax(0,1fr)}
+  .builder{position:static;max-height:none;border-right:0;border-top:1px solid var(--line);order:2}
+  .results{order:1}
+  .data{margin-left:0}
+}
+@media(max-width:600px){
+  .fields{grid-template-columns:minmax(0,1fr)}
+  label.f.span2{grid-column:auto}
+  h1{font-size:24px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="tab" aria-hidden="true"></div>
+  <h1>Strategy backtester</h1>
+  <div class="data">
+    <span class="chip" id="dataChip">Loading sample data…</span>
+    <label class="chip">From <input type="date" id="from" style="width:auto;min-height:36px"></label>
+    <label class="chip">To <input type="date" id="to" style="width:auto;min-height:36px"></label>
+    <label class="chip">Bars <select id="tf" style="width:auto;min-height:36px"></select></label>
+    <select id="dsSel" class="chip" style="width:auto;min-height:40px;display:none" aria-label="Your saved price files"></select>
+    <button class="btn x" id="dsDel" type="button" style="display:none" aria-label="Delete this saved file" title="Delete this saved file">×</button>
+    <button class="btn" id="uploadBtn" type="button">Upload CSV</button>
+    <input type="file" id="file" accept=".csv,text/csv,.txt" hidden>
+  </div>
+  <div class="acct" id="acct"></div>
+</header>
+
+<main class="grid">
+  <aside class="builder" id="builder" aria-label="Strategy rules"></aside>
+  <section class="results" id="results" aria-live="polite"></section>
+</main>
+
+<div class="drop" id="drop">Drop a CSV to load it</div>
+<div class="toast" id="toast" role="status"></div>
+
+<dialog id="authDlg" aria-labelledby="authTitle">
+  <form id="authForm" method="dialog">
+    <div class="dlg-top"><h2 id="authTitle">Sign in</h2><button class="btn x" type="button" id="authClose" aria-label="Close">×</button></div>
+    <p class="hint" id="authLead"></p>
+    <label class="f" id="emailRow">Email<input type="email" id="authEmail" autocomplete="email" required></label>
+    <label class="f" id="pwRow">Password<input type="password" id="authPw" autocomplete="current-password" minlength="8" required></label>
+    <p class="dlg-msg" id="authMsg" role="alert"></p>
+    <button class="btn primary" type="submit" id="authGo" style="width:100%">Sign in</button>
+    <div class="dlg-links" id="authLinks"></div>
+  </form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="store.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
