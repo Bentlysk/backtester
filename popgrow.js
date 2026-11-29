@@ -35,7 +35,7 @@
   D.close = function () {
     const args = arguments;
     if (!this.open || this._closing) return;
-    if (reduce.matches || !this.isConnected) return close.apply(this, args);
+    if (reduce.matches || !this.isConnected || this._instant) { this._instant = false; return close.apply(this, args); }   // _instant: close with no animation, e.g. under a full-screen cover
     this._closing = true;
     if (this._anim) this._anim.cancel();
     const p = origin(this), r = this.getBoundingClientRect();
