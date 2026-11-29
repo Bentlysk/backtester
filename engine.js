@@ -226,22 +226,102 @@ function valueAt(series, op, i) {
   return series(op)[j];
 }
 
-function evalRule(series, rule, i) {
-  if (!rule || !rule.conditions || !rule.conditions.length) return false;
-  const res = rule.conditions.map(c => {
-    const a = valueAt(series, c.left, i), b = valueAt(series, c.right, i);
-    if (!isFinite(a) || !isFinite(b)) return false;
-    switch (c.op) {
-      case 'gt': return a > b; case 'lt': return a < b; case 'gte': return a >= b; case 'lte': return a <= b;
-      case 'crossesAbove': case 'crossesBelow': {
-        const a0 = valueAt(series, c.left, i - 1), b0 = valueAt(series, c.right, i - 1);
-        if (!isFinite(a0) || !isFinite(b0)) return false;
-        return c.op === 'crossesAbove' ? (a0 <= b0 && a > b) : (a0 >= b0 && a < b);
-      }
-      default: return false;
+// One test of a value against another on bar i: the comparison used by conditions and flowchart branches.
+function test(series, left, op, right, i, bars) {
+  if (!left) return false;
+  const a = valueAt(series, left, i);
+  if (!isFinite(a)) return false;
+  if (op === 'rising' || op === 'falling') {
+    const a0 = valueAt(series, left, i - Math.max(1, bars | 0 || 1));
+    return isFinite(a0) && (op === 'rising' ? a > a0 : a < a0);
+  }
+  if (!right) return false;
+  const b = valueAt(series, right, i);
+  if (!isFinite(b)) return false;
+  switch (op) {
+    case 'gt': return a > b; case 'lt': return a < b; case 'gte': return a >= b; case 'lte': return a <= b;
+    case 'crossesAbove': case 'crossesBelow': {
+      const a0 = valueAt(series, left, i - 1), b0 = valueAt(series, right, i - 1);
+      if (!isFinite(a0) || !isFinite(b0)) return false;
+      return op === 'crossesAbove' ? (a0 <= b0 && a > b) : (a0 >= b0 && a < b);
     }
-  });
-  return rule.match === 'any' ? res.some(Boolean) : res.every(Boolean);
+    default: return false;
+  }
+}
+
+/* ---------- flowchart spaces (format v2) ----------
+   A space holds bricks that each point at a parent ("space" for the top row, null when loose).
+   indicator: holds a value; its children are branches that test that value.
+   branch:    a test on the parent indicator's value (gt, crossesAbove, rising, other, ...).
+   condition: an indicator and one test in one brick ("ATR rising over 3 bars").
+   action:    buy, sell or close; ends the path.
+   Each bar the engine follows every true branch; "other" is true when none of its sibling tests are. */
+const TESTS = new Set(['branch', 'condition']);
+function childMap(sp) {
+  const kids = {};
+  for (const [id, b] of Object.entries(sp.bricks || {})) { const p = b.parent; if (p == null) continue; (kids[p] = kids[p] || []).push(id); }
+  return kids;
+}
+// Ids of bricks that hang off the space (directly or through other bricks); everything else is loose.
+function connected(sp) {
+  const kids = childMap(sp), out = new Set(), stack = (kids.space || []).slice();
+  while (stack.length) { const id = stack.pop(); if (out.has(id) || !sp.bricks[id]) continue; out.add(id); stack.push(...(kids[id] || [])); }
+  return out;
+}
+function compileSpace(sp, series, ctx) {
+  const B = sp.bricks || {}, kids = childMap(sp);
+  const pr = sp.primary;
+  let live = () => true;
+  if (pr && pr.kind === 'range') { const r = ctx.ranges[pr.id]; if (!r) throw new Error('No range named "' + pr.id + '".'); live = i => isFinite(r.high[i]); }
+  else if (pr && pr.kind && pr.kind !== 'value') live = i => isFinite(valueAt(series, pr, i));
+  function truth(id, parentOperand, i) {
+    const b = B[id];
+    if (b.type === 'branch') return test(series, parentOperand, b.op, b.right, i, b.bars);
+    if (b.type === 'condition') return test(series, b.operand, b.op, b.right, i, b.bars);
+    return true;                                    // indicators and actions pass straight through
+  }
+  function children(pid, parentOperand, i, out, depth) {
+    const list = kids[pid]; if (!list || depth > 64) return;
+    const ok = list.map(id => B[id].type === 'other' ? null : truth(id, parentOperand, i));
+    const anyTest = list.some((id, k) => ok[k] && TESTS.has(B[id].type));
+    list.forEach((id, k) => { if (B[id].type === 'other' ? !anyTest : ok[k]) visit(id, i, out, depth + 1); });
+  }
+  function visit(id, i, out, depth) {
+    const b = B[id];
+    out.hits.push(id);
+    if (b.type === 'action') { out.actions.push(id); return; }
+    children(id, b.type === 'indicator' ? b.operand : null, i, out, depth);
+  }
+  return {
+    live,
+    at(i) { const out = { hits: [], actions: [] }; if (live(i)) children('space', null, i, out, 0); return out; },
+    actionOf: id => B[id] && B[id].do
+  };
+}
+
+// v1 (long/short condition lists) to v2 (one space). Conditions joined by "all" become a chain of
+// condition bricks ending in the action; "any" puts each condition side by side, each with its own action.
+function fromV1(s) {
+  const e = s.entry || {}, rules = [['long', 'buy'], ['short', 'sell']].map(([k, act]) => [Object.assign({ match: 'all', conditions: [] }, e[k] || {}), act]);
+  const bricks = {}; let n = 0;
+  const add = b => { const id = 'b' + (++n); bricks[id] = b; return id; };
+  for (const [r, act] of rules) {
+    if (!r.conditions.length) continue;
+    if (r.match === 'any') r.conditions.forEach(c => { const id = add({ type: 'condition', parent: 'space', operand: c.left, op: c.op, right: c.right }); add({ type: 'action', parent: id, do: act }); });
+    else { let p = 'space'; r.conditions.forEach(c => { p = add({ type: 'condition', parent: p, operand: c.left, op: c.op, right: c.right }); }); add({ type: 'action', parent: p, do: act }); }
+  }
+  // Use an opening range as the space when every rule needs all its conditions and each one reads that range:
+  // the conditions could not be true before the range closes anyway, so results stay the same.
+  const uses = (c, id) => [c.left, c.right].some(o => o && o.kind === 'range' && o.id === id);
+  const active = rules.filter(([r]) => r.conditions.length);
+  const rg = (s.ranges || []).find(r => active.length && active.every(([x]) => x.match !== 'any' && x.conditions.some(c => uses(c, r.id))));
+  return { id: 's1', title: rg ? rg.minutes + ' minute opening range' : 'Every bar', primary: rg ? { kind: 'range', id: rg.id } : null, bricks, layout: {} };
+}
+
+function normSpace(sp, i) {
+  const x = Object.assign({ id: 's' + (i + 1), title: 'Every bar', primary: null, bricks: {}, layout: {} }, sp || {});
+  for (const b of Object.values(x.bricks)) if (b.parent === undefined) b.parent = null;
+  return x;
 }
 
 /* ---------- simulation ---------- */
@@ -262,9 +342,13 @@ function run(rawData, strat) {
   const toUSD = (pnlQuote, price) => (quote === 'USD' || !quote) ? pnlQuote : (base === 'USD' ? pnlQuote / price : pnlQuote);
   if (quote && quote !== 'USD' && base !== 'USD') warnings.push('Profit is shown in ' + quote + ' (no conversion rate to USD is available for ' + s.symbol + ').');
 
-  const longOK = s.direction !== 'short' && s.entry.long.conditions.length > 0;
-  const shortOK = s.direction !== 'long' && s.entry.short.conditions.length > 0;
-  if (!longOK && !shortOK) warnings.push('No entry conditions are set for the allowed direction.');
+  const spaces = s.spaces.map(sp => compileSpace(sp, series, ctx));
+  const flow = { hits: {}, trades: {}, conflicts: 0, live: {} };
+  const reach = new Set();
+  s.spaces.forEach(sp => { const c = connected(sp); for (const id of c) if (sp.bricks[id].type === 'action') reach.add(sp.bricks[id].do); });
+  const longOK = s.direction !== 'short' && reach.has('buy');
+  const shortOK = s.direction !== 'long' && reach.has('sell');
+  if (!longOK && !shortOK) warnings.push('No Buy or Sell brick is connected for the allowed trade direction.');
   const needStop = s.sizing.type === 'riskPct' || s.sizing.type === 'riskUsd';
   if (needStop && s.exit.stop.type === 'none') warnings.push('Risk-based sizing needs a stop loss; trades are sized at the minimum 0.01 lots instead.');
   if (s.exit.target.type === 'r' && s.exit.stop.type === 'none') warnings.push('An R-multiple target needs a stop loss, so no target is used.');
@@ -289,9 +373,19 @@ function run(rawData, strat) {
     }
   };
 
+  // Walk every space on bar i's close: which actions did the bar reach?
   function signal(i) {
-    const L = longOK && evalRule(series, s.entry.long, i), S = shortOK && evalRule(series, s.entry.short, i);
-    return L && !S ? 1 : S && !L ? -1 : 0;
+    const buy = [], sell = []; let close = false;
+    s.spaces.forEach((sp, k) => {
+      const c = spaces[k];
+      if (c.live(i)) flow.live[sp.id] = (flow.live[sp.id] || 0) + 1;
+      const r = c.at(i);
+      for (const id of r.hits) flow.hits[id] = (flow.hits[id] || 0) + 1;
+      for (const id of r.actions) { const a = c.actionOf(id); if (a === 'buy' && longOK) buy.push(id); else if (a === 'sell' && shortOK) sell.push(id); else if (a === 'close') close = true; }
+    });
+    if (buy.length && sell.length) flow.conflicts++;
+    const dir = buy.length && !sell.length ? 1 : sell.length && !buy.length ? -1 : 0;
+    return { dir, close, from: dir > 0 ? buy : dir < 0 ? sell : [] };
   }
 
   function closeTrade(i, price, reason, atClose) {
@@ -333,6 +427,7 @@ function run(rawData, strat) {
         const risk = isFinite(riskDist) ? (riskDist / pip) * pipVal * lots + s.costs.commissionPerLot * lots : NaN;
         pos = { dir, entry, stop, stop0: stop, target, lots, i, risk, best: entry };
         perDay[td] = cnt + 1;
+        for (const id of pending.from || []) flow.trades[id] = (flow.trades[id] || 0) + 1;
       }
       pending = null;
     }
@@ -376,11 +471,12 @@ function run(rawData, strat) {
 
     // 3) read signals on this bar's close
     if (i < n - 1) {
-      const sig = signal(i);
+      const g = signal(i), sig = g.dir;
+      if (pos && g.close) closeTrade(i, pos.dir > 0 ? d.c[i] : d.c[i] + spread, 'close brick', true);
       if (pos && s.exit.oppositeSignal && sig === -pos.dir) {
         closeTrade(i, pos.dir > 0 ? d.c[i] : d.c[i] + spread, 'opposite signal', true);
-        pending = { dir: sig, sigIdx: i };
-      } else if (!pos && sig !== 0) pending = { dir: sig, sigIdx: i };
+        pending = { dir: sig, sigIdx: i, from: g.from };
+      } else if (!pos && sig !== 0) pending = { dir: sig, sigIdx: i, from: g.from };
     }
 
     // 4) mark equity to market at the close
@@ -389,7 +485,8 @@ function run(rawData, strat) {
   }
   if (pos) { const i = n - 1; closeTrade(i, pos.dir > 0 ? d.c[i] : d.c[i] + spread, 'end of data', true); equity[i] = balance; }
 
-  return { trades, equity, stats: stats(trades, equity, s.account.balance, d), data: d, warnings, strategy: s };
+  if (flow.conflicts) warnings.push('On ' + flow.conflicts + ' bar' + (flow.conflicts === 1 ? '' : 's') + ' the flowchart reached both Buy and Sell, so no trade was opened.');
+  return { trades, equity, stats: stats(trades, equity, s.account.balance, d), data: d, warnings, strategy: s, flow };
 }
 
 function stats(trades, equity, start, d) {
@@ -418,16 +515,16 @@ function stats(trades, equity, start, d) {
 
 function normalize(st) {
   const s = JSON.parse(JSON.stringify(st || {}));
-  s.version = 1;
+  if (!Array.isArray(s.spaces) || !s.spaces.length) s.spaces = [fromV1(s)];
+  delete s.entry;
+  s.spaces = s.spaces.map(normSpace);
+  s.version = 2;
   s.market = Object.assign(marketFor(s.symbol), s.market || {});
   s.account = Object.assign({ balance: 10000 }, s.account || {});
   s.costs = Object.assign({ spreadPips: 0, commissionPerLot: 0, slippagePips: 0 }, s.costs || {});
   s.session = Object.assign({ tz: 'America/New_York', dayStart: '17:00', days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '24:00', maxTradesPerDay: 0 }, s.session || {});
   s.ranges = s.ranges || [];
   s.direction = s.direction || 'both';
-  s.entry = s.entry || {};
-  s.entry.long = Object.assign({ match: 'all', conditions: [] }, s.entry.long || {});
-  s.entry.short = Object.assign({ match: 'all', conditions: [] }, s.entry.short || {});
   s.exit = Object.assign({ stop: { type: 'none' }, target: { type: 'none' }, trail: { type: 'none' }, maxBars: 0, sessionClose: null, oppositeSignal: false, sameBar: 'stopFirst' }, s.exit || {});
   s.sizing = Object.assign({ type: 'lots', value: 1, maxLots: 50 }, s.sizing || {});
   s.timeframe = s.timeframe || 'native';
@@ -446,6 +543,6 @@ function mirror(rule) {
   return { match: rule.match, conditions: rule.conditions.map(c => ({ left: flipOperand(c.left, c.right), op: flipOp[c.op] || c.op, right: flipOperand(c.right, c.left) })) };
 }
 
-const API = { parseCSV, resample, slice, run, normalize, mirror, marketFor, detectBarSec, localInfo, tzOffsetMin, indicators: { sma, ema, rsi, atr } };
+const API = { parseCSV, resample, slice, run, normalize, mirror, connected, childMap, test, marketFor, detectBarSec, localInfo, tzOffsetMin, indicators: { sma, ema, rsi, atr } };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.BT = API;
 })(typeof self !== 'undefined' ? self : this);
