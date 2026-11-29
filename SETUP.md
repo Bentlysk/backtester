@@ -15,11 +15,12 @@ About 15 minutes. You need the Supabase project you created and your GitHub acco
 
 ## 2. Tell Supabase where the site lives
 
-The site will be at **https://bentlysk.github.io/backtester/** (step 3 sets that up).
+The site will be at **https://tradecaffeine.com/backtester/** (step 3 sets that up).
 
 1. **Authentication → URL Configuration**
-   - Site URL: `https://bentlysk.github.io/backtester/`
-   - Redirect URLs: add `https://bentlysk.github.io/backtester/`
+   - Site URL: `https://tradecaffeine.com/backtester/`
+   - Redirect URLs: add `https://tradecaffeine.com/backtester/` and `https://tradecaffeine.com/**`
+     (sign-up from the landing page also sends people back to `/backtester/`).
    Confirmation and password-reset emails link back to this address.
 2. **Authentication → Sign In / Providers → Email**: leave **Confirm email** on.
    Optionally set the minimum password length to 8 to match the sign-up form.
@@ -36,7 +37,9 @@ The site will be at **https://bentlysk.github.io/backtester/** (step 3 sets that
    `privacy.html`, `sample_simulated_EURUSD_15m.csv`. Commit.
    (If you uploaded the earlier version, also delete `sample_eurusd_1h.csv` from the repository.)
 3. **Settings → Pages**: Source = *Deploy from a branch*, Branch = `main`, folder `/ (root)`. Save.
-4. After a minute or two the site is live at https://bentlysk.github.io/backtester/.
+4. After a minute or two the site is live at https://tradecaffeine.com/backtester/.
+   The custom domain is set on the `Bentlysk.github.io` repository (its `CNAME` file holds
+   `tradecaffeine.com`), and project sites like this one inherit it, so this repository needs no CNAME.
 
 ## 4. Check it end to end
 
