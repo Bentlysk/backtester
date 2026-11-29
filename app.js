@@ -460,8 +460,14 @@ function renderAccount() {
 $('#acct').addEventListener('click', e => {
   if (e.target.id === 'signIn') openAuth('in');
   if (e.target.id === 'acctBtn') openAuth('account');
-  if (e.target.id === 'signOut') Store.signOut().then(() => toast('Signed out.'), err => toast(err.message));
+  if (e.target.id === 'signOut') Store.signOut().then(leaveToLanding, err => toast(err.message));
 });
+// After signing out, fade to black and go back to the landing page, which fades in from black.
+function leaveToLanding() {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.documentElement.classList.remove('arrive'); document.documentElement.classList.add('leave');
+  setTimeout(() => { location.href = '/'; }, reduce ? 0 : 350);
+}
 let AUTH_MODE = 'in';
 const AUTH = {
   in: { title: 'Sign in', lead: 'Your strategies, price files and results are saved to your account.', go: 'Sign in', links: [['up', 'Create an account'], ['reset', 'Forgot password?']] },

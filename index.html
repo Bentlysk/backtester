@@ -29,10 +29,13 @@ a:hover{border-color:currentColor}
 
 /* Arriving from the landing page's sign-in, the screen is black; fade it out the same way the landing page does. */
 #curtain{display:none}
+.leave #curtain{display:block;position:fixed;inset:0;z-index:20;background:#000;pointer-events:none;animation:leave .35s ease-in forwards}
+@keyframes leave{from{opacity:0}}
 .arrive #curtain{display:block;position:fixed;inset:0;z-index:20;background:#000;pointer-events:none;animation:curtain .9s cubic-bezier(.45,0,.25,1) .05s forwards}
 @keyframes curtain{to{opacity:0;visibility:hidden}}
 
 .top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:clamp(18px,3vw,32px) clamp(18px,3vw,32px) 16px;border-bottom:1px solid var(--line)}
+.top h1{display:flex;align-items:center}
 .top h1 a{color:var(--ink)}
 .data{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-left:auto}
 .chip{font-size:13px;color:var(--mute);white-space:nowrap}
@@ -172,14 +175,16 @@ dialog #authGo{margin-top:4px}
   .acct{gap:16px}
   dialog .card{padding:24px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}.arrive #curtain{animation-duration:.4s!important}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}.leave #curtain{display:block;position:fixed;inset:0;z-index:20;background:#000;pointer-events:none;animation:leave .35s ease-in forwards}
+@keyframes leave{from{opacity:0}}
+.arrive #curtain{animation-duration:.4s!important}}
 </style>
 <script>try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
 </head>
 <body>
 <div id="curtain" aria-hidden="true"></div>
 <header class="top">
-  <h1><a href="/" title="Caffeine home">Caffeine</a></h1>
+  <h1><a href="/" title="Caffeine home">Caffeine</a><span data-caffeine-mol></span></h1>
   <div class="data">
     <span class="chip" id="dataChip">Loading sample data…</span>
     <label class="chip">From <input type="date" id="from" style="width:auto;min-height:36px"></label>
@@ -227,5 +232,6 @@ dialog #authGo{margin-top:4px}
 <script src="store.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
+<script src="mol.js"></script>
 </body>
 </html>
