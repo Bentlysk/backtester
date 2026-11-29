@@ -88,18 +88,11 @@ function kindSel(path, val) {
 // Every indicator kind a strategy already uses, in IND order.
 function kindsIn(s) {
   const out = new Set(), walk = o => { if (!o || typeof o !== 'object') return; if (o.kind) out.add(o.kind); Object.values(o).forEach(walk); };
-  walk(s.entry); walk(s.exit);
+  walk(s.spaces); walk(s.exit);
   if (s.exit && [s.exit.stop, s.exit.target, s.exit.trail].some(x => x && x.type === 'atr')) out.add('atr');
   if (s.ranges && s.ranges.length) out.add('range');
   return IND.map(i => i[0]).filter(k => out.has(k));
 }
-// A new condition built from the first picked indicator that can stand on its own.
-function starterCond() {
-  const k = ((STRAT && STRAT.indicators) || []).find(k => k !== 'atr' && (k !== 'range' || STRAT.ranges.length) && (k !== 'column' || hasCols()));
-  if (k === 'rsi') return cond(op('rsi', { period: 14 }), 'crossesAbove', op('value', { value: 30 }));
-  return cond(op('price', { field: 'close' }), 'crossesAbove', k ? defOperand(k) : op('sma', { period: 20, source: 'close' }));
-}
-
 function opndHTML(o, path) {
   let h = `<div class="opnd">` + kindSel(path + '.kind', o.kind);
   switch (o.kind) {
@@ -112,20 +105,6 @@ function opndHTML(o, path) {
     case 'column': h += sel(path + '.name', Object.keys(RAW ? RAW.cols : {}).map(c => [c, c]), o.name, 'aria-label="Column"'); break;
   }
   if (o.kind !== 'value') h += `<label class="ago">${num(path + '.shift', o.shift || 0, 'bars ago', 1, 0)}<span>bars ago</span></label>`;
-  return h + '</div>';
-}
-
-function ruleHTML(side) {
-  const r = STRAT.entry[side], base = 'entry.' + side;
-  let h = `<div class="match">Enter when ${sel(base + '.match', [['all', 'all'], ['any', 'any']], r.match, 'aria-label="Match"')} of these are true on a bar's close</div>`;
-  if (!r.conditions.length) h += `<p class="hint">No ${side} conditions, so no ${side} trades.</p>`;
-  r.conditions.forEach((c, i) => {
-    const p = base + '.conditions.' + i;
-    h += `<div class="rule"><div class="rule-top"><span class="chip">Condition ${i + 1}</span><button class="btn x" type="button" data-del="${p}" aria-label="Remove condition ${i + 1}">×</button></div>
-      ${opndHTML(c.left, p + '.left')}${sel(p + '.op', OPS, c.op, 'class="opsel" aria-label="Comparison"')}${opndHTML(c.right, p + '.right')}</div>`;
-  });
-  h += `<div class="row-actions"><button class="btn small" type="button" data-add="${base}.conditions">+ Add condition</button>`;
-  if (side === 'short') h += `<button class="btn small" type="button" data-mirror>Copy long rules, mirrored</button>`;
   return h + '</div>';
 }
 
@@ -177,14 +156,13 @@ let REBUILDING = false;
 function renderBuilder() {
   if (!STRAT) return;
   const s = STRAT, saved = savedList(), x = s.exit;
-  const entryNote = (s.entry.long.conditions.length + s.entry.short.conditions.length) + ' conditions';
   REBUILDING = true;
   try { $('#builder').innerHTML = `<div class="savebar" id="saveBar"></div>
   <details class="sec" open><summary>Strategy</summary><div class="fields">
     <label class="f span2">Name<input type="text" data-k="name" value="${esc(s.name || '')}"></label>
     <label class="f">Start from a preset<select id="preset"><option value="">Choose…</option>${Object.entries(PRESET_NAMES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
     <label class="f">Trade direction${sel('direction', [['both', 'Long and short'], ['long', 'Long only'], ['short', 'Short only']], s.direction)}</label>
-    <div class="f span2" style="grid-column:1/-1"><span>Indicators (listed first when you add conditions)</span><div class="pills" style="margin:4px 0 0">${indList().map(([k, l]) => `<label class="pill"><input type="checkbox" data-ind="${k}"${(s.indicators || []).includes(k) ? ' checked' : ''}>${esc(l)}</label>`).join('')}</div></div>
+    <div class="f span2" style="grid-column:1/-1"><span>Indicators (listed first when you add bricks)</span><div class="pills" style="margin:4px 0 0">${indList().map(([k, l]) => `<label class="pill"><input type="checkbox" data-ind="${k}"${(s.indicators || []).includes(k) ? ' checked' : ''}>${esc(l)}</label>`).join('')}</div></div>
   </div></details>
 
   <details class="sec"><summary>Market and costs<span class="sum-note">${esc(s.symbol || '')} · ${fmtNum(s.costs.spreadPips, 1)} pip spread · $${fmtNum(s.costs.commissionPerLot, 2)}/lot</span></summary><div class="fields">
@@ -214,8 +192,6 @@ function renderBuilder() {
     <div class="row-actions"><button class="btn small" type="button" data-addrange>+ Add range</button></div>
   </details>
 
-  <details class="sec" open><summary>Long entry<span class="sum-note">${s.entry.long.conditions.length} condition${s.entry.long.conditions.length === 1 ? '' : 's'}</span></summary>${ruleHTML('long')}</details>
-  <details class="sec" open><summary>Short entry<span class="sum-note">${s.entry.short.conditions.length} condition${s.entry.short.conditions.length === 1 ? '' : 's'}</span></summary>${ruleHTML('short')}</details>
 
   <details class="sec" open><summary>Exits</summary><div class="fields">
     ${specHTML(x.stop, 'exit.stop', STOP_T, 'Stop loss')}
@@ -242,6 +218,14 @@ function renderBuilder() {
   </details>`; } finally { REBUILDING = false; }
   $('#json').value = JSON.stringify(STRAT, null, 2);
   renderSaveBar();
+  syncFlow();
+}
+// The flowchart lives above the builder. A newly opened strategy gets a fresh view (fit, empty undo);
+// edits made here (ranges, indicators) only redraw it.
+let FLOW_FOR = null;
+function syncFlow() {
+  if (!window.Flow || !STRAT) return;
+  if (FLOW_FOR !== STRAT) { FLOW_FOR = STRAT; Flow.reset(); Flow.render(); } else Flow.redraw();
 }
 
 /* ---------- builder events ---------- */
@@ -319,9 +303,7 @@ $('#builder').addEventListener('input', e => { if (e.target.tagName !== 'SELECT'
 $('#builder').addEventListener('change', onField);
 $('#builder').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.add) { getP(STRAT, b.dataset.add).push(starterCond()); renderBuilder(); scheduleRun(); }
-  else if (b.dataset.del) { const ks = b.dataset.del.split('.'), i = +ks.pop(); getP(STRAT, ks.join('.')).splice(i, 1); renderBuilder(); scheduleRun(); }
-  else if (b.dataset.mirror != null) { STRAT.entry.short = BT.mirror(STRAT.entry.long); renderBuilder(); scheduleRun(); toast('Short rules now mirror the long rules.'); }
+  if (b.dataset.del) { const ks = b.dataset.del.split('.'), i = +ks.pop(); getP(STRAT, ks.join('.')).splice(i, 1); renderBuilder(); scheduleRun(); }
   else if (b.dataset.addrange != null) { let n = 1; while (STRAT.ranges.some(r => r.id === 'r' + n)) n++; STRAT.ranges.push({ id: 'r' + n, start: '08:00', minutes: 60 }); renderBuilder(); scheduleRun(); }
   else if (b.dataset.save != null || b.dataset.savenow != null) saveNow(false);
   else if (b.dataset.savenew != null) saveNow(true);
@@ -501,8 +483,10 @@ function runNow() {
     if (focusTrade >= LAST.trades.length) focusTrade = -1;
     renderResults(LAST);
     updateChip(LAST);
+    if (window.Flow) Flow.setCounts(LAST.flow);
   } catch (err) {
     LAST = null;
+    if (window.Flow) Flow.setCounts(null);
     $('#results').innerHTML = `<div class="warn"><p>${esc(err.message)}</p></div>`;
   }
 }
@@ -515,7 +499,7 @@ function renderResults(r) {
   const s = r.stats, tzName = (TZS.find(t => t[0] === STRAT.session.tz) || [0, STRAT.session.tz])[1];
   const warn = r.warnings.length ? `<div class="warn">${r.warnings.map(w => `<p>${esc(w)}</p>`).join('')}</div>` : '';
   if (!s.trades) {
-    $('#results').innerHTML = warn + `<h2>No trades</h2><p class="empty">None of the entry conditions fired in this period with these filters. Try a wider session window, more days, or a different period.</p>
+    $('#results').innerHTML = warn + `<h2>No trades</h2><p class="empty">No Buy or Sell brick in the flowchart was reached in this period with these filters. Try a wider session window, more days, or a different period.</p>
       <div class="panel-title"><h2>Price</h2></div><div class="fig" id="pxFig"></div>${runsHTML()}`;
     drawPrice(r); bindRuns();
     return;
@@ -901,6 +885,7 @@ function showView(v, push = true) {
   if (push && (location.hash === '#backtest') !== (v === 'work')) history.pushState(null, '', v === 'work' ? '#backtest' : location.pathname + location.search);
   document.title = v === 'home' ? 'Caffeine · Home' : 'Caffeine · Backtester';
   if (v === 'home') { renderHome(); if (USER && push) refreshLists(); }
+  if (v === 'work' && window.Flow) Flow.shown();
   scrollTo(0, 0);
 }
 addEventListener('popstate', () => showView(location.hash === '#backtest' ? 'work' : 'home', false));
@@ -1284,12 +1269,15 @@ function openStratDetails(id) {
   $('#stratStats').innerHTML = st ? [['Net P&L', fmtMoney(st.net, true), cls(st.net)], ['Trades', String(st.trades)], ['Win rate', fmtPct(st.winRate)], ['Profit factor', fmtNum(st.profitFactor), cls(st.profitFactor - 1)], ['Max drawdown', fmtPct(-st.maxDDPct), st.maxDDPct > 0 ? 'neg' : '']]
       .map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="num ${c || ''}">${esc(v)}</dd>`).join('') + `<dt>Run on</dt><dd>${esc(data)}</dd>`
     : `<dt>Results</dt><dd>${esc(err || 'Load some price data to see how it does.')}</dd>`;
-  const side = k => { const e = s.entry[k], on = s.direction === 'both' || s.direction === k;
-    if (!on) return `<li class="none"><span>${k === 'long' ? 'Long' : 'Short'}</span>Turned off</li>`;
-    if (!e.conditions.length) return `<li class="none"><span>${k === 'long' ? 'Long' : 'Short'}</span>No conditions</li>`;
-    return `<li><span>${k === 'long' ? 'Long' : 'Short'}</span><div>${e.conditions.map(c => esc(opText(c.left) + ' ' + opName[c.op] + ' ' + opText(c.right))).join(e.match === 'all' ? '<br>and ' : '<br>or ')}</div></li>`; };
+  const acts = { buy: 'Buy', sell: 'Sell', close: 'Close' };
+  const flowLines = s.spaces.map(sp => {
+    const ps = Flow.paths(sp).filter(p => (p.act !== 'buy' || s.direction !== 'short') && (p.act !== 'sell' || s.direction !== 'long'));
+    const head = `<li><span>Space</span>${esc(sp.title || Flow.spaceTitle(sp, s))}</li>`;
+    if (!ps.length) return head + `<li class="none"><span>Paths</span>No Buy or Sell connected</li>`;
+    return head + ps.slice(0, 8).map(p => `<li><span>${acts[p.act] || esc(p.act)}</span><div>${p.steps.length ? p.steps.map(esc).join('<br>then ') : 'Every live bar'}</div></li>`).join('') + (ps.length > 8 ? `<li class="none"><span></span>and ${ps.length - 8} more paths</li>` : '');
+  }).join('');
   const x = s.exit, sz = s.sizing, files = stratFiles(s), inds = (s.indicators && s.indicators.length ? s.indicators : kindsIn(s)).map(k => (IND.find(i => i[0] === k) || [0, k])[1]);
-  $('#stratRules').innerHTML = `<h3>Entries</h3><ul class="rules-l">${side('long')}${side('short')}</ul>
+  $('#stratRules').innerHTML = `<h3>Flowchart</h3><ul class="rules-l">${flowLines}</ul>
     <h3>Exits and size</h3><ul class="rules-l"><li><span>Stop</span>${esc(specText(x.stop, true))}</li><li><span>Target</span>${esc(specText(x.target))}</li>${x.trail.type !== 'none' ? `<li><span>Trail</span>${esc(specText(x.trail))}</li>` : ''}
       <li><span>Size</span>${esc(sz.type === 'riskPct' ? sz.value + '% of balance at risk' : sz.type === 'riskUsd' ? '$' + sz.value + ' at risk' : plural(sz.value, 'lot'))}</li></ul>
     <h3>Uses</h3><ul class="rules-l"><li><span>Indicators</span>${esc(inds.join(', ') || 'Price only')}</li>${files.length ? `<li><span>Data</span>${esc(files.map(f => f.name).join(', '))}</li>` : ''}</ul>`;
@@ -1328,7 +1316,8 @@ const TOUR = [
   { view: 'home', el: '#sec-datasets', t: 'Your price data', b: 'Upload CSVs exported from TradingView, MetaTrader or your broker, and sort them into folders the same way. A simulated sample is always here to practise on.' },
   { view: 'home', el: '#sec-stats', t: 'Compare at a glance', b: 'Pick which strategies and which numbers to show here. Each one is run on the price data you have open, so you can compare them side by side.' },
   { view: 'home', el: '#openWork', t: 'Open the backtester', b: 'Pick up where you left off, or click a strategy to open it. Clicking a CSV shows its details, where you can rename it or use it.' },
-  { view: 'work', el: '#builder', t: 'Build the rules', b: 'Set the session, entry conditions, stops, targets and position size. Every change re-runs the test straight away.' },
+  { view: 'work', el: '#flow', t: 'Build the flowchart', b: 'The space is your primary condition, like an opening range. Inside it, connect bricks top to bottom: an indicator, branches such as above 50, and an action like Buy. Click + under any brick to add the next one, and drag bricks to move them.' },
+  { view: 'work', el: '#builder', t: 'Set the rest', b: 'Session, stops, targets and position size live here. Every change re-runs the test straight away.' },
   { view: 'work', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
   { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }
 ];
@@ -1427,6 +1416,14 @@ function start(text, name) {
   if (savedList()[STRAT.name]) GUEST_CUR = STRAT.name;
   setupDataBar(); renderBuilder(); renderDataSel(); runNow(); renderHome();
 }
+Flow.mount($('#flow'), {
+  get: () => STRAT,
+  change: full => { if (full) renderBuilder(); scheduleRun(); },
+  kinds: () => KINDS.filter(k => k[0] !== 'column' || hasCols()),
+  defOperand: k => defOperand(k),
+  cols: () => Object.keys((RAW && RAW.cols) || {}),
+  toast: m => toast(m)
+});
 renderAccount();
 showView(VIEW, false);
 const authReady = Store.available() ? Store.init(onAuth).then(u => { if (u && (!USER || USER.id !== u.id)) onAuth('INITIAL', u); }).catch(err => toast('Accounts are unavailable right now: ' + err.message)) : Promise.resolve();
