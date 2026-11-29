@@ -143,11 +143,13 @@ function saveHTML(s, saved) {
       ${Object.keys(saved).length ? `<select id="savedSel" style="width:auto;min-height:34px"><option value="">Open saved…</option>${Object.keys(saved).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select><button class="btn small" type="button" data-delsaved>Delete</button>` : ''}</div>`;
 }
 
+let REBUILDING = false;
 function renderBuilder() {
   if (!STRAT) return;
   const s = STRAT, saved = savedList(), x = s.exit;
   const entryNote = (s.entry.long.conditions.length + s.entry.short.conditions.length) + ' conditions';
-  $('#builder').innerHTML = `
+  REBUILDING = true;
+  try { $('#builder').innerHTML = `<div class="savebar" id="saveBar"></div>
   <details class="sec" open><summary>Strategy</summary><div class="fields">
     <label class="f span2">Name<input type="text" data-k="name" value="${esc(s.name || '')}"></label>
     <label class="f">Start from a preset<select id="preset"><option value="">Choose…</option>${Object.entries(PRESET_NAMES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
@@ -206,20 +208,69 @@ function renderBuilder() {
     ${saveHTML(s, saved)}
     <label class="f">Strategy as JSON (the same format the AI will write)<textarea id="json" spellcheck="false"></textarea></label>
     <div class="row-actions" style="padding-top:8px"><button class="btn small" type="button" data-copyjson>Copy JSON</button><button class="btn small" type="button" data-applyjson>Apply pasted JSON</button></div>
-  </details>`;
+  </details>`; } finally { REBUILDING = false; }
   $('#json').value = JSON.stringify(STRAT, null, 2);
+  renderSaveBar();
 }
 
 /* ---------- builder events ---------- */
 let runTimer = 0;
 function scheduleRun() { clearTimeout(runTimer); runTimer = setTimeout(runNow, 220); const j = $('#json'); if (j && document.activeElement !== j) j.value = JSON.stringify(STRAT, null, 2); persist(); }
-function persist() { try { localStorage.setItem('bt.current', JSON.stringify(STRAT)); } catch (e) {} }
+function persist() { try { localStorage.setItem('bt.current', JSON.stringify(STRAT)); localStorage.setItem('bt.curId', CUR_ID || ''); } catch (e) {} autosave(); }
+
+/* ---------- saving: a clear Save button, then every later edit saves itself ---------- */
+const LOAD_ERR = {};
+let GUEST_CUR = null, saveT = 0, SAVING = false, SAVE_ERR = '';
+const sameSpec = (a, b) => { try { return JSON.stringify(BT.normalize(clone(a))) === JSON.stringify(BT.normalize(clone(b))); } catch (e) { return false; } };
+function savedRow() { return USER && CUR_ID ? SV.strategies.find(r => r.id === CUR_ID) || null : null; }
+function rowSpec(r) { const x = clone(r.spec); x.name = r.name; return x; }
+function saveState() {
+  if (!STRAT) return 'none';
+  if (SAVING) return 'saving';
+  if (USER) { const r = savedRow(); return !r ? 'new' : sameSpec(rowSpec(r), STRAT) ? 'saved' : 'dirty'; }
+  const all = savedList(); return GUEST_CUR && all[GUEST_CUR] ? (sameSpec(all[GUEST_CUR], STRAT) ? 'saved' : 'dirty') : 'new';
+}
+function renderSaveBar() {
+  const bar = document.getElementById('saveBar'); if (!bar || !STRAT) return;
+  const st = saveState(), where = USER ? 'to your account' : 'in this browser';
+  const label = SAVE_ERR ? 'Not saved: ' + SAVE_ERR : { saved: 'Saved ' + where, saving: 'Saving…', dirty: 'Saving changes…', new: 'Not saved yet' }[st];
+  const html = `<span class="save-dot ${SAVE_ERR ? 'err' : st}" aria-hidden="true"></span><span class="save-state" role="status">${esc(label)}</span>
+    ${st === 'new' || SAVE_ERR ? `<button class="btn small primary" type="button" data-savenow>${USER ? 'Save' : 'Save in browser'}</button>` : `<button class="btn small" type="button" data-savenew title="Keep this one and save a copy">Save a copy</button>`}`;
+  // only touch the DOM when something changed, so a click on Save is never swallowed by a re-render
+  if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
+}
+function autosave() {
+  clearTimeout(saveT);
+  if (saveState() !== 'dirty') return renderSaveBar();
+  renderSaveBar(); saveT = setTimeout(() => saveNow(false, true), 900);
+}
+async function saveNow(asNew = false, quiet = false) {
+  clearTimeout(saveT); if (!STRAT) return;
+  const name = (STRAT.name || 'Strategy').slice(0, 120); SAVE_ERR = '';
+  if (!USER) {
+    const all = savedList();
+    if (!asNew && GUEST_CUR && GUEST_CUR !== name && all[GUEST_CUR]) { delete all[GUEST_CUR]; if (G.place['s:' + GUEST_CUR]) { G.place['s:' + name] = G.place['s:' + GUEST_CUR]; delete G.place['s:' + GUEST_CUR]; gSave(); } }
+    let key = name; if (asNew) { let n = 2; while (all[key]) key = name + ' (' + n++ + ')'; STRAT.name = key; }
+    all[key] = clone(STRAT); GUEST_CUR = key;
+    try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (e) { SAVE_ERR = 'this browser blocked saving'; }
+    if (quiet) renderSaveBar(); else renderBuilder(); renderHome(); if (!quiet && !SAVE_ERR) toast('Saved “' + key + '” in this browser.'); return;
+  }
+  SAVING = true; renderSaveBar();
+  try {
+    const row = await Store.saveStrategy(asNew ? null : CUR_ID, asNew ? name + ' (copy)' : name, STRAT);
+    SV.strategies = [row].concat(SV.strategies.filter(r => r.id !== row.id)); CUR_ID = row.id; if (asNew) STRAT.name = row.name; persist();
+    if (!quiet) toast('Saved “' + row.name + '” to your account.');
+  } catch (err) { SAVE_ERR = err.message; console.error('Saving the strategy failed:', err); toast('Could not save: ' + err.message); }
+  SAVING = false; if (asNew) renderBuilder(); else renderSaveBar(); renderHome();
+}
+addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && VIEW === 'work') { e.preventDefault(); saveNow(false); } });
 
 function onField(e) {
   const el = e.target;
-  if (el.id === 'preset' && el.value) { STRAT = fromPreset(el.value); CUR_ID = null; focusTrade = -1; renderBuilder(); scheduleRun(); return; }
+  if (REBUILDING || !el.isConnected) return;   // a field being replaced (e.g. by choosing a preset) must not write into the new strategy
+  if (el.id === 'preset' && el.value) { STRAT = fromPreset(el.value); CUR_ID = null; GUEST_CUR = null; focusTrade = -1; renderBuilder(); scheduleRun(); return; }
   if (el.id === 'srvSel') { const r = SV.strategies.find(x => x.id === el.value); if (r) { STRAT = BT.normalize(r.spec); STRAT.name = r.name; CUR_ID = r.id; focusTrade = -1; renderBuilder(); scheduleRun(); toast('Opened “' + r.name + '”.'); } return; }
-  if (el.id === 'savedSel' && el.value) { const s = savedList()[el.value]; if (s) { STRAT = BT.normalize(s); CUR_ID = null; renderBuilder(); scheduleRun(); } return; }
+  if (el.id === 'savedSel' && el.value) { const s = savedList()[el.value]; if (s) { STRAT = BT.normalize(s); CUR_ID = null; GUEST_CUR = el.value; renderBuilder(); scheduleRun(); } return; }
   if (el.dataset.day != null) { const d = +el.dataset.day, days = new Set(STRAT.session.days); el.checked ? days.add(d) : days.delete(d); STRAT.session.days = [...days].sort(); scheduleRun(); return; }
   if (el.dataset.scl != null) { STRAT.exit.sessionClose = el.checked ? (el.nextElementSibling.value || '16:00') : null; el.nextElementSibling.disabled = !el.checked; scheduleRun(); return; }
   const k = el.dataset.k; if (!k) return;
@@ -240,22 +291,18 @@ $('#builder').addEventListener('click', e => {
   else if (b.dataset.del) { const ks = b.dataset.del.split('.'), i = +ks.pop(); getP(STRAT, ks.join('.')).splice(i, 1); renderBuilder(); scheduleRun(); }
   else if (b.dataset.mirror != null) { STRAT.entry.short = BT.mirror(STRAT.entry.long); renderBuilder(); scheduleRun(); toast('Short rules now mirror the long rules.'); }
   else if (b.dataset.addrange != null) { let n = 1; while (STRAT.ranges.some(r => r.id === 'r' + n)) n++; STRAT.ranges.push({ id: 'r' + n, start: '08:00', minutes: 60 }); renderBuilder(); scheduleRun(); }
-  else if (b.dataset.save != null) { const all = savedList(); all[STRAT.name || 'Strategy'] = clone(STRAT); try { localStorage.setItem('bt.saved', JSON.stringify(all)); toast('Saved in this browser.'); } catch (err) { toast('This browser blocked saving.'); } renderBuilder(); }
+  else if (b.dataset.save != null || b.dataset.savenow != null) saveNow(false);
+  else if (b.dataset.savenew != null) saveNow(true);
   else if (b.dataset.delsaved != null) { const k = $('#savedSel').value; if (!k) return toast('Choose a saved strategy first.'); const all = savedList(); delete all[k]; try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (err) {} renderBuilder(); toast('Deleted “' + k + '”.'); }
   else if (b.dataset.signin != null) openAuth('in');
-  else if (b.dataset.ssave != null || b.dataset.ssaveas != null) {
-    const asNew = b.dataset.ssaveas != null, name = (STRAT.name || 'Strategy').slice(0, 120);
-    busy(b, true);
-    Store.saveStrategy(asNew ? null : CUR_ID, name, STRAT).then(row => {
-      SV.strategies = [row].concat(SV.strategies.filter(r => r.id !== row.id)); CUR_ID = row.id; renderBuilder(); toast('Saved “' + row.name + '” to your account.');
-    }, err => { busy(b, false); toast('Could not save: ' + err.message); });
-  }
+  else if (b.dataset.ssave != null) saveNow(false);
+  else if (b.dataset.ssaveas != null) saveNow(true);
   else if (b.dataset.sdel != null) confirmClick(b, () => {
     const id = CUR_ID, nm = (SV.strategies.find(r => r.id === id) || {}).name;
     Store.deleteStrategy(id).then(() => { SV.strategies = SV.strategies.filter(r => r.id !== id); CUR_ID = null; renderBuilder(); toast('Deleted “' + nm + '”.'); }, err => toast('Could not delete: ' + err.message));
   });
   else if (b.dataset.copyjson != null) copy(JSON.stringify(STRAT, null, 2), 'Strategy JSON copied.');
-  else if (b.dataset.applyjson != null) { try { STRAT = BT.normalize(JSON.parse($('#json').value)); CUR_ID = null; renderBuilder(); scheduleRun(); toast('Strategy applied.'); } catch (err) { toast('That JSON could not be read: ' + err.message); } }
+  else if (b.dataset.applyjson != null) { try { STRAT = BT.normalize(JSON.parse($('#json').value)); CUR_ID = null; GUEST_CUR = null; renderBuilder(); scheduleRun(); toast('Strategy applied.'); } catch (err) { toast('That JSON could not be read: ' + err.message); } }
 });
 
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
@@ -290,26 +337,84 @@ function updateChip(r) {
 }
 function dsLabel(r) { return r.name + (r.symbol ? ' · ' + r.symbol : '') + (r.bar_seconds ? ' · ' + tfLabel(r.bar_seconds) : '') + (r.bar_count ? ' · ' + r.bar_count.toLocaleString() + ' bars' : ''); }
 function renderDataSel() {
-  const sel = $('#dsSel'), del = $('#dsDel');
-  if (!USER || !SV.datasets.length) { sel.style.display = 'none'; del.style.display = 'none'; return; }
-  const unsaved = !CUR_DS && FILE && FILE !== SAMPLE_NAME;
-  sel.innerHTML = (unsaved ? `<option value="" selected>${esc(FILE)} (not saved)</option>` : '') +
-    `<option value="sample"${!CUR_DS && !unsaved ? ' selected' : ''}>Sample: simulated 15m prices</option>` +
-    SV.datasets.map(r => `<option value="${esc(r.id)}"${CUR_DS && CUR_DS.id === r.id ? ' selected' : ''}>${esc(dsLabel(r))}</option>`).join('');
-  sel.style.display = ''; del.style.display = CUR_DS ? '' : 'none'; del.textContent = '×'; delete del.dataset.armed;
+  const b = $('#dataPick'); if (!b) return;
+  b.textContent = 'Data: ' + (FILE === SAMPLE_NAME ? 'simulated sample' : FILE || 'none');
+  b.title = 'Choose which price file this strategy runs on';
 }
-$('#dsSel').addEventListener('change', e => {
-  const v = e.target.value; if (!v) return;
-  if (v === 'sample') return fetch(SAMPLE_FILE).then(r => r.text()).then(t => useData(BT.parseCSV(t, SAMPLE_FILE), SAMPLE_NAME, null)).catch(() => toast('Could not load the sample.'));
-  const row = SV.datasets.find(r => r.id === v); if (!row) return;
-  toast('Opening ' + row.name + '…');
-  Store.downloadDataset(row).then(t => { useData(BT.parseCSV(t, row.name), row.name, row); toast('Opened ' + row.name + '.'); }, err => { toast('Could not open that file: ' + err.message); renderDataSel(); });
+// Where a CSV came from, guessed from its name and header: TradingView names exports
+// "EXCHANGE_SYMBOL, 15.csv"; MetaTrader puts <DATE> style tags in the header; Dukascopy uses "Gmt time".
+function detectSource(text, name) {
+  const head = String(text).slice(0, 400).split(/\r?\n/)[0].toLowerCase(), m = /^([A-Z0-9]+)_([A-Z0-9.!:]+),\s*(\d+[A-Za-z]?)/.exec(name || '');
+  if (m) return 'TradingView (' + m[1] + ')';
+  if (/<date>|<dtyyyymmdd>|<ticker>|<tickvol>/.test(head)) return 'MetaTrader';
+  if (/gmt time/.test(head)) return 'Dukascopy';
+  if (/^time,open,high,low,close/.test(head)) return 'TradingView';
+  return null;
+}
+// Load a CSV into the backtester. Used by the data picker and the file details pop-up.
+function useDataset(id) {
+  if (id === 'sample') { if (FILE === SAMPLE_NAME) return Promise.resolve(); return fetch(SAMPLE_FILE).then(r => r.text()).then(t => { useData(BT.parseCSV(t, SAMPLE_FILE), SAMPLE_NAME, null); toast('Using the simulated sample.'); }).catch(() => toast('Could not load the sample.')); }
+  if (USER) { const row = SV.datasets.find(r => r.id === id); if (!row) return Promise.resolve(); if (CUR_DS && CUR_DS.id === id) return Promise.resolve();
+    toast('Opening ' + row.name + '…');
+    return Store.downloadDataset(row).then(t => { useData(BT.parseCSV(t, row.name), row.name, row); toast('Using ' + row.name + '.'); }, err => toast('Could not open that file: ' + err.message)); }
+  const f = GUEST_FILES.find(x => x.id === id); if (f) useData(f.data, f.name, null); return Promise.resolve();
+}
+function openDataPicker() {
+  const fs = folders('datasets'), its = items('datasets'), known = new Set(fs.map(f => f.id)), rows = [];
+  const fileBtn = (it, depth) => `<li><button type="button" data-use="${esc(it.id)}" class="${it.cur ? 'on' : ''}" style="padding-left:${12 + depth * 20}px"><span class="ic">${I.file}</span>${esc(it.name)}<span class="meta">${esc(it.meta)}</span></button></li>`;
+  rows.push(fileBtn({ id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'not real prices', cur: FILE === SAMPLE_NAME }, 0));
+  const walk = (parent, depth) => {
+    fs.filter(f => (known.has(f.parent_id) ? f.parent_id : null) === parent).sort(byName).forEach(f => { rows.push(`<li class="grp" style="padding-left:${12 + depth * 20}px"><span class="ic">${I.folder}</span>${esc(f.name)}</li>`); walk(f.id, depth + 1); });
+    its.filter(i => (known.has(i.folder) ? i.folder : null) === parent).sort(byName).forEach(i => rows.push(fileBtn(i, depth)));
+  };
+  walk(null, 0);
+  if (!its.length) rows.push(`<li class="grp">${USER ? 'No uploaded files yet.' : 'Files you upload stay until you close the tab. Sign in to keep them.'}</li>`);
+  $('#dataList').innerHTML = rows.join(''); $('#dataDlg').showModal();
+}
+$('#dataPick').addEventListener('click', openDataPicker);
+$('#dataList').addEventListener('click', e => { const b = e.target.closest('[data-use]'); if (!b) return; $('#dataDlg').close(); useDataset(b.dataset.use); });
+$('#dataUpload').addEventListener('click', () => { $('#dataDlg').close(); $('#file').click(); });
+
+// File details pop-up: what the file is, where it came from, and renaming it.
+let FILE_OPEN = null;
+function fileInfo(id) {
+  if (id === 'sample') return { id, name: 'Sample: simulated EURUSD, 15m', fixed: true, source: 'Built in (simulated, not real prices)', symbol: 'EURUSD', bar_seconds: 900, bar_count: SAMPLE_META && SAMPLE_META.n, first_bar: SAMPLE_META && SAMPLE_META.a, last_bar: SAMPLE_META && SAMPLE_META.b };
+  if (USER) { const r = SV.datasets.find(x => x.id === id); return r && Object.assign({}, r, { source: r.source || detectSource('', r.name) }); }
+  const f = GUEST_FILES.find(x => x.id === id); if (!f) return null;
+  return { id, name: f.name, guest: true, source: f.source, symbol: f.data.symbol, bar_seconds: f.data.barSec, bar_count: f.data.t.length, first_bar: f.data.t[0] * 1000, last_bar: f.data.t[f.data.t.length - 1] * 1000, size_bytes: f.size, created_at: f.added };
+}
+function folderPath(id) { const out = []; let f = folderById(id), n = 0; while (f && n++ < 64) { out.unshift(f.name); f = folderById(f.parent_id); } return out.join(' / '); }
+function openFileDetails(id) {
+  const x = fileInfo(id); if (!x) return; FILE_OPEN = id;
+  const day = v => v ? new Date(v).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–';
+  const size = v => !v ? '–' : v > 1048576 ? (v / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(v / 1024)) + ' KB';
+  const it = items('datasets').find(i => i.id === id);
+  const facts = [['Source', x.source || 'Not detected'], ['Ticker / pair', x.symbol || 'Not detected'], ['Timeframe', x.bar_seconds ? tfLabel(x.bar_seconds) + ' bars' : '–'],
+    ['Covers', x.first_bar ? day(x.first_bar) + ' – ' + day(x.last_bar) : '–'], ['Bars', x.bar_count ? x.bar_count.toLocaleString() : '–'], ['File size', size(x.size_bytes)],
+    ['Added', x.fixed ? 'Built in' : x.guest ? day(x.created_at) + ' (this visit only)' : day(x.created_at)], ['Folder', it && it.folder ? folderPath(it.folder) : 'Top level']];
+  if (x.fixed) facts.pop();
+  $('#fileTitle').textContent = x.name; $('#fileName').value = x.name; $('#fileName').disabled = !!x.fixed; $('#fileSave').hidden = !!x.fixed;
+  $('#fileForm').hidden = !!x.fixed;
+  $('#fileFacts').innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  $('#fileUse').textContent = (USER ? CUR_DS && CUR_DS.id === id : id === 'sample' ? FILE === SAMPLE_NAME : it && it.cur) ? 'Open in the backtester' : 'Use in the backtester';
+  $('#fileDel').hidden = !!x.fixed; $('#fileDel').textContent = 'Delete file'; delete $('#fileDel').dataset.armed;
+  $('#fileDlg').showModal();
+}
+$('#fileForm').addEventListener('submit', async e => {
+  e.preventDefault(); const id = FILE_OPEN, name = $('#fileName').value.trim().slice(0, 200); if (!id || !name) return;
+  if (USER) { const row = SV.datasets.find(r => r.id === id); if (!row || row.name === name) return;
+    try { await Store.renameDataset(id, name); } catch (err) { return toast('Could not rename: ' + err.message); }
+    if (CUR_DS && CUR_DS.id === id) { FILE = name; CUR_DS.name = name; } row.name = name; }
+  else { const f = GUEST_FILES.find(x => x.id === id); if (!f) return; if (FILE === f.name && RAW === f.data) FILE = name; f.name = name; }
+  $('#fileTitle').textContent = name; renderDataSel(); if (LAST) updateChip(LAST); renderHome(); toast('Renamed to ' + name + '.');
 });
-$('#dsDel').addEventListener('click', e => confirmClick(e.currentTarget, () => {
-  const row = CUR_DS; if (!row) return;
-  Store.deleteDataset(row).then(() => { SV.datasets = SV.datasets.filter(r => r.id !== row.id); CUR_DS = null; FILE = row.name + ' (deleted from account)'; renderDataSel(); updateChip(LAST); toast('Deleted ' + row.name + ' from your account.'); },
-    err => toast('Could not delete: ' + err.message));
-}));
+$('#fileUse').addEventListener('click', () => { const id = FILE_OPEN; $('#fileDlg').close(); useDataset(id).then(() => showView('work')); });
+$('#fileDel').addEventListener('click', e => confirmClick(e.currentTarget, () => { $('#fileDlg').close(); deleteItem('datasets', FILE_OPEN); }));
+for (const id of ['#fileDlg', '#dataDlg']) {
+  $(id + ' [data-close]').addEventListener('click', () => $(id).close());
+  $(id).addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
+}
 $('#from').addEventListener('change', scheduleRun);
 $('#to').addEventListener('change', scheduleRun);
 $('#tf').addEventListener('change', e => { STRAT.timeframe = e.target.value; focusTrade = -1; scheduleRun(); });
@@ -333,12 +438,13 @@ function loadFile(f) {
     let d;
     try { d = BT.parseCSV(String(rd.result), f.name); } catch (err) { return toast('Could not read that file: ' + err.message); }
     useData(d, f.name, null);
-    if (!USER) addGuestFile(f.name, d);
+    const src = detectSource(rd.result, f.name);
+    if (!USER) addGuestFile(f.name, d, { source: src, size: f.size });
     renderHome();
     if (!USER) return toast('Loaded ' + d.t.length.toLocaleString() + ' bars from ' + f.name + '.' + (Store.available() ? ' Sign in to keep files.' : ''));
     toast('Loaded ' + d.t.length.toLocaleString() + ' bars. Saving to your account…');
     Store.uploadDataset(f, { name: f.name.slice(0, 200), symbol: (d.symbol || '').slice(0, 20) || null, bar_seconds: d.barSec, bar_count: d.t.length,
-      first_bar: new Date(d.t[0] * 1000).toISOString(), last_bar: new Date(d.t[d.t.length - 1] * 1000).toISOString(), size_bytes: f.size })
+      first_bar: new Date(d.t[0] * 1000).toISOString(), last_bar: new Date(d.t[d.t.length - 1] * 1000).toISOString(), size_bytes: f.size, source: src })
       .then(row => { SV.datasets.unshift(row); if (RAW === d) CUR_DS = row; renderDataSel(); renderHome(); toast('Saved ' + f.name + ' to your account.'); },
             err => toast('Loaded, but not saved to your account: ' + err.message));
   };
@@ -380,7 +486,7 @@ function renderResults(r) {
   $('#results').innerHTML = warn + `
     <div class="headline"><span class="big ${cls(s.net)}">${fmtMoney(s.net, true)}</span>
       <span class="chip">${fmtPct(s.returnPct, true)} on ${fmtMoney(STRAT.account.balance)} · ${s.trades} trade${s.trades === 1 ? '' : 's'} · ${esc(STRAT.name || '')}</span>
-      ${USER ? '<button class="btn small" type="button" id="saveRun" style="margin-left:auto">Save result</button>' : ''}</div>
+      ${USER ? '<button class="btn small" type="button" id="saveRun" style="margin-left:auto" title="Keeps these numbers in Saved results below, and saves the strategy too">Save this result</button>' : ''}</div>
     <div class="kpis">
       ${kpi('Trades (long / short)', s.trades + ' <span style="font-size:13px;color:var(--mute);font-weight:400">(' + s.longs + ' / ' + s.shorts + ')</span>')}
       ${kpi('Win rate', fmtPct(s.winRate))}
@@ -417,9 +523,11 @@ function renderResults(r) {
     const st = r.stats, keep = ['trades', 'longs', 'shorts', 'net', 'returnPct', 'winRate', 'profitFactor', 'maxDD', 'maxDDPct', 'expectancy', 'avgR', 'pips', 'bars', 'barSec'];
     const stats = {}; keep.forEach(k => stats[k] = isFinite(st[k]) ? st[k] : (st[k] === Infinity ? 'inf' : null));
     busy(sr, true);
-    Store.saveRun({ strategy_name: (STRAT.name || 'Strategy').slice(0, 120), strategy: STRAT, dataset_id: CUR_DS ? CUR_DS.id : null, dataset_name: String(FILE).slice(0, 200),
+    // A result is only useful with its strategy, so save (or update) the strategy first.
+    const first = saveState() === 'saved' ? Promise.resolve() : saveNow(false, true).then(() => { if (SAVE_ERR) throw new Error(SAVE_ERR); });
+    first.then(() => Store.saveRun({ strategy_name: (STRAT.name || 'Strategy').slice(0, 120), strategy: STRAT, dataset_id: CUR_DS ? CUR_DS.id : null, dataset_name: String(FILE).slice(0, 200),
       period_from: $('#from').value || null, period_to: $('#to').value || null, stats })
-      .then(row => { SV.runs.unshift(row); renderResults(LAST); toast('Result saved.'); }, err => { busy(sr, false); toast('Could not save the result: ' + err.message); });
+      .then(row => { SV.runs.unshift(row); renderResults(LAST); toast('Saved this result and the strategy “' + (STRAT.name || 'Strategy') + '” to your account.'); }, err => { busy(sr, false); toast('Could not save the result: ' + err.message); }));
   });
 }
 
@@ -522,13 +630,28 @@ $('#authForm').addEventListener('submit', async e => {
   } catch (err) { say(err.message, false); }
   go.disabled = false;
 });
+// Coming back home re-reads strategies and files, so home always shows what the database holds.
+let refreshing = null;
+function refreshLists() {
+  if (!USER || refreshing) return refreshing;
+  refreshing = Promise.allSettled([Store.listStrategies(), Store.listDatasets()]).then(([a, b]) => {
+    if (a.status === 'fulfilled') { SV.strategies = a.value || []; LOAD_ERR.strategies = ''; } else LOAD_ERR.strategies = a.reason.message;
+    if (b.status === 'fulfilled') { SV.datasets = b.value || []; LOAD_ERR.datasets = ''; } else LOAD_ERR.datasets = b.reason.message;
+    refreshing = null; renderHome();
+  });
+  return refreshing;
+}
 async function refreshAll() {
   if (!USER) { SV.strategies = []; SV.datasets = []; SV.runs = []; SV.folders = []; CUR_ID = null; CUR_DS = null; G = gState(); }
   else {
     // Folders need the latest setup.sql; until it has been run the home page simply works without them.
     const fl = Store.listFolders().then(r => { FOLDERS_OK = true; return r || []; }, () => { FOLDERS_OK = false; return []; });
-    try { const [a, b, c, d] = await Promise.all([Store.listStrategies(), Store.listDatasets(), Store.listRuns(), fl]); SV.strategies = a || []; SV.datasets = b || []; SV.runs = c || []; SV.folders = d; }
-    catch (err) { toast('Could not load your saved items: ' + err.message); }
+    // Each list loads on its own, so one failing (say, saved results) can't blank the others.
+    const [a, b, c, d] = await Promise.allSettled([Store.listStrategies(), Store.listDatasets(), Store.listRuns(), fl]);
+    const val = (r, key) => { if (r.status === 'fulfilled') { LOAD_ERR[key] = ''; return r.value || []; } LOAD_ERR[key] = (r.reason && r.reason.message) || String(r.reason); console.error('Loading ' + key + ' failed:', r.reason); return SV[key] || []; };
+    SV.strategies = val(a, 'strategies'); SV.datasets = val(b, 'datasets'); SV.runs = val(c, 'runs'); SV.folders = val(d, 'folders');
+    if (LOAD_ERR.strategies || LOAD_ERR.datasets) toast('Could not load your saved items: ' + (LOAD_ERR.strategies || LOAD_ERR.datasets));
+    if (!CUR_ID) { let k = ''; try { k = localStorage.getItem('bt.curId') || ''; } catch (e) {} if (SV.strategies.some(r => r.id === k)) CUR_ID = k; }
   }
   renderBuilder(); renderDataSel(); renderHome(); if (LAST) renderResults(LAST);
 }
@@ -658,7 +781,7 @@ const I = {
 SV.folders = [];
 let FOLDERS_OK = true;                 // false when signed in but setup.sql has not added the folders table yet
 const GUEST_FILES = [], GFILE_PLACE = {};
-let gfN = 0, EDITING = null, VIEW = document.documentElement.classList.contains('view-work') ? 'work' : 'home';
+let SAMPLE_META = null, gfN = 0, EDITING = null, VIEW = document.documentElement.classList.contains('view-work') ? 'work' : 'home';
 const GKEY = 'bt.folders', SHUT_KEY = 'bt.shut';
 function gState() { try { const g = JSON.parse(localStorage.getItem(GKEY) || 'null'); if (g && Array.isArray(g.folders)) return { folders: g.folders, place: g.place || {} }; } catch (e) {} return { folders: [], place: {} }; }
 function gSave() { try { localStorage.setItem(GKEY, JSON.stringify(G)); } catch (e) { toast('This browser blocked saving folders.'); } }
@@ -704,19 +827,22 @@ function folderNode(sec, f, fs, its) {
 function itemRow(sec, it) {
   return `<li role="treeitem"><div class="row item${it.cur ? ' cur' : ''}"${it.fixed ? '' : ' draggable="true"'} data-kind="item" data-id="${esc(it.id)}" data-sec="${sec}" data-folder="${esc(it.folder || '')}">
     <span class="tw none"></span><span class="ic">${sec === 'strategies' ? I.strat : I.file}</span>
-    <button class="nm" type="button" data-act="open" title="Open ${esc(it.name)}">${esc(it.name)}</button><span class="meta">${esc(it.meta)}</span>
-    <span class="acts">${it.fixed ? '' : ib('move', 'Move to…', I.move) + ib('del', 'Delete', I.trash)}</span></div></li>`;
+    <button class="nm" type="button" data-act="open" title="${sec === 'datasets' ? 'Details for' : 'Open'} ${esc(it.name)}">${esc(it.name)}</button><span class="meta">${esc(it.meta)}</span>
+    <span class="acts">${it.fixed ? '' : (sec === 'datasets' ? ib('details', 'Details and rename', I.pen) : '') + ib('move', 'Move to…', I.move) + ib('del', 'Delete', I.trash)}</span></div></li>`;
 }
 function secHTML(sec) {
   const S = SECS[sec], its = items(sec), fs = folders(sec), canFold = !USER || FOLDERS_OK;
   const tools = (canFold ? `<button class="btn small" type="button" data-act="newfolder" data-sec="${sec}">New folder</button>` : '') +
     (sec === 'strategies' ? '<button class="btn small primary" type="button" data-act="newstrat">New strategy</button>' : '<button class="btn small primary" type="button" data-act="upload">Upload CSV</button>');
-  const note = USER && !FOLDERS_OK ? '<p class="box-note">Folders switch on once the database has been updated with the latest setup.sql.</p>' : '';
+  const note = (USER && LOAD_ERR[sec] ? `<p class="box-note err">Could not load your ${S.many}: ${esc(LOAD_ERR[sec])}</p>` : '') +
+    (USER && !FOLDERS_OK ? '<p class="box-note">Folders switch on once the database has been updated with the latest setup.sql.</p>' : '');
   const sample = sec === 'datasets' ? itemRow(sec, { id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'Built in · not real prices', cur: FILE === SAMPLE_NAME, fixed: true }) : '';
+  const local = sec === 'strategies' && USER ? Object.keys(savedList()).length : 0;
+  const imp = local ? `<p class="box-note">${plural(local, 'strategy is', 'strategies are')} saved only in this browser. <button class="btn link" type="button" data-act="import" style="min-height:0">Add ${local === 1 ? 'it' : 'them'} to your account</button></p>` : '';
   const empty = its.length || fs.length ? '' : `<li class="empty-note">${sec === 'strategies'
     ? 'No saved strategies yet. Build one in the backtester and press Save' + (USER ? '.' : ' to keep it in this browser.')
     : 'No CSVs yet. Upload one, or drop a file anywhere on this page.'}</li>`;
-  return `<section class="box" id="sec-${sec}" data-sec="${sec}" aria-labelledby="h-${sec}"><div class="box-head"><h2 id="h-${sec}">${S.title}</h2><span class="count">${plural(its.length, S.one, S.many)}</span><div class="tools">${tools}</div></div>${note}
+  return `<section class="box" id="sec-${sec}" data-sec="${sec}" aria-labelledby="h-${sec}"><div class="box-head"><h2 id="h-${sec}">${S.title}</h2><span class="count">${plural(its.length, S.one, S.many)}</span><div class="tools">${tools}</div></div>${note}${imp}
     <ul class="tree" role="tree" aria-labelledby="h-${sec}">${sample}${tree(sec, null, fs, its)}${empty}</ul></section>`;
 }
 function renderHome() {
@@ -726,6 +852,8 @@ function renderHome() {
   h.innerHTML = `<div class="home-head"><div><h2 class="hello" id="homeTitle">${USER ? 'Welcome back' : 'Your workspace'}</h2><p>${lead}</p></div>
     <div class="acts"><button class="btn link" type="button" id="tourBtn">Take the tour</button><button class="btn primary" type="button" id="openWork">${STRAT && STRAT.name ? 'Continue “' + esc(STRAT.name) + '”' : 'Open the backtester'}</button></div></div>
     <div class="cols">${secHTML('strategies')}${secHTML('datasets')}</div>`;
+  h.innerHTML = `<div class="home-main">${h.innerHTML}</div>${statsHTML()}`;
+  fillStats();
   const r = h.querySelector('input.ren'); if (r) { r.focus(); r.select(); }
 }
 
@@ -734,7 +862,7 @@ function showView(v, push = true) {
   de.classList.toggle('view-home', v === 'home'); de.classList.toggle('view-work', v === 'work');
   if (push && (location.hash === '#backtest') !== (v === 'work')) history.pushState(null, '', v === 'work' ? '#backtest' : location.pathname + location.search);
   document.title = v === 'home' ? 'Caffeine · Home' : 'Caffeine · Backtester';
-  if (v === 'home') renderHome();
+  if (v === 'home') { renderHome(); if (USER && push) refreshLists(); }
   scrollTo(0, 0);
 }
 addEventListener('popstate', () => showView(location.hash === '#backtest' ? 'work' : 'home', false));
@@ -801,20 +929,16 @@ function deleteItem(sec, id) {
     return Store.deleteDataset(row).then(() => { SV.datasets = SV.datasets.filter(r => r.id !== id); if (CUR_DS && CUR_DS.id === id) { CUR_DS = null; FILE = row.name + ' (deleted from account)'; updateChip(LAST); } renderDataSel(); renderHome(); toast('Deleted ' + row.name + ' from your account.'); }, err => toast('Could not delete: ' + err.message)); }
   const i = GUEST_FILES.findIndex(f => f.id === id); if (i >= 0) { const [f] = GUEST_FILES.splice(i, 1); delete GFILE_PLACE[id]; renderHome(); toast('Removed ' + f.name + '.'); }
 }
-function openStrategy(spec, name, id) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work'); }
+function openStrategy(spec, name, id, gkey) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; GUEST_CUR = gkey || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work'); }
 function openItem(sec, id) {
   if (sec === 'strategies') {
     if (USER) { const r = SV.strategies.find(x => x.id === id); if (r) openStrategy(r.spec, r.name, r.id); }
-    else { const s = savedList()[id]; if (s) openStrategy(s, null, null); }
+    else { const s = savedList()[id]; if (s) openStrategy(s, null, null, id); }
     return;
   }
-  if (id === 'sample') { if (FILE === SAMPLE_NAME) return showView('work'); return fetch(SAMPLE_FILE).then(r => r.text()).then(t => { useData(BT.parseCSV(t, SAMPLE_FILE), SAMPLE_NAME, null); showView('work'); }).catch(() => toast('Could not load the sample.')); }
-  if (USER) { const row = SV.datasets.find(r => r.id === id); if (!row) return; if (CUR_DS && CUR_DS.id === id) return showView('work');
-    toast('Opening ' + row.name + '…');
-    return Store.downloadDataset(row).then(t => { useData(BT.parseCSV(t, row.name), row.name, row); showView('work'); }, err => toast('Could not open that file: ' + err.message)); }
-  const f = GUEST_FILES.find(x => x.id === id); if (f) { useData(f.data, f.name, null); showView('work'); }
+  openFileDetails(id);
 }
-function addGuestFile(name, d) { GUEST_FILES.unshift({ id: 'g' + (++gfN), name, data: d, meta: { symbol: d.symbol, bar_seconds: d.barSec, bar_count: d.t.length } }); }
+function addGuestFile(name, d, extra) { GUEST_FILES.unshift(Object.assign({ id: 'g' + (++gfN), name, data: d, added: Date.now(), meta: { symbol: d.symbol, bar_seconds: d.barSec, bar_count: d.t.length } }, extra || {})); }
 
 const homeEl = $('#home');
 homeEl.addEventListener('click', e => {
@@ -824,8 +948,11 @@ homeEl.addEventListener('click', e => {
   if (b && b.id === 'openWork') return showView('work');
   if (row && row.querySelector('input.ren')) return;
   const act = b ? b.dataset.act : row ? (row.dataset.kind === 'folder' ? 'toggle' : 'open') : null; if (!act) return;
-  if (act === 'newstrat') { STRAT = fromPreset('blank'); CUR_ID = null; focusTrade = -1; renderBuilder(); scheduleRun(); return showView('work'); }
+  if (act === 'newstrat') { STRAT = fromPreset('blank'); CUR_ID = null; GUEST_CUR = null; focusTrade = -1; renderBuilder(); scheduleRun(); return showView('work'); }
   if (act === 'upload') return $('#file').click();
+  if (act === 'import') return importLocal(b);
+  if (act === 'stats-edit') { STATS_EDIT = !STATS_EDIT; return renderHome(); }
+  if (act === 'stats-open') { const k = b.dataset.id; if (k === '__cur') return showView('work'); return openItem('strategies', k); }
   if (act === 'newfolder') return newFolder(b.dataset.sec, null);
   if (!row) return;
   const { kind, id, sec } = row.dataset;
@@ -833,8 +960,17 @@ homeEl.addEventListener('click', e => {
   else if (act === 'open') openItem(sec, id);
   else if (act === 'sub') newFolder(sec, id);
   else if (act === 'rename') { EDITING = id; renderHome(); }
+  else if (act === 'details') openFileDetails(id);
   else if (act === 'move') openMove(kind, sec, id);
   else if (act === 'del') kind === 'folder' ? deleteFolder(sec, id) : confirmClick(b, () => deleteItem(sec, id));
+});
+homeEl.addEventListener('change', e => {
+  const el = e.target; if (!el.dataset.pick) return;
+  const cfg = statsCfg(); if (!cfg.strats) cfg.strats = statsPicked().map(p => p.id);
+  const list = el.dataset.pick === 's' ? cfg.strats : cfg.stats, v = el.value, at = list.indexOf(v);
+  if (el.checked) { if (at < 0) list.push(v); } else if (at >= 0) list.splice(at, 1);
+  if (el.dataset.pick === 's' && cfg.strats.length > 6) { el.checked = false; cfg.strats.pop(); return toast('Compare up to 6 strategies at a time.'); }
+  saveStatsCfg(cfg); renderHome();
 });
 homeEl.addEventListener('keydown', e => { if (e.target.classList.contains('ren')) { if (e.key === 'Enter') { e.preventDefault(); commitRename(e.target, true); } else if (e.key === 'Escape') commitRename(e.target, false); } });
 homeEl.addEventListener('focusout', e => { if (e.target.classList && e.target.classList.contains('ren')) commitRename(e.target, true); });
@@ -898,13 +1034,112 @@ $('#moveDlg [data-close]').addEventListener('click', () => $('#moveDlg').close()
 $('#moveDlg').addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
 
+
+/* ---------- statistics panel on home: pick the strategies and the numbers to compare ---------- */
+const STAT_DEFS = [
+  ['net', 'Net P&L', s => fmtMoney(s.net, true), s => cls(s.net)],
+  ['returnPct', 'Return', s => fmtPct(s.returnPct, true), s => cls(s.returnPct)],
+  ['trades', 'Trades', s => String(s.trades)],
+  ['winRate', 'Win rate', s => fmtPct(s.winRate)],
+  ['profitFactor', 'Profit factor', s => fmtNum(s.profitFactor), s => cls(s.profitFactor - 1)],
+  ['maxDDPct', 'Max drawdown', s => fmtPct(-s.maxDDPct), s => s.maxDDPct > 0 ? 'neg' : ''],
+  ['expectancy', 'Average per trade', s => fmtMoney(s.expectancy, true), s => cls(s.expectancy)],
+  ['avgR', 'Average R', s => isFinite(s.avgR) ? fmtNum(s.avgR) + 'R' : '–', s => cls(s.avgR)],
+  ['pips', 'Total pips', s => fmtNum(s.pips, 1), s => cls(s.pips)],
+  ['worstStreak', 'Longest losing streak', s => String(s.worstStreak)]
+];
+const STATS_KEY = 'bt.stats';
+let STATS_EDIT = false;
+const statsCache = new Map();
+function statsCfg() {
+  let c = null; try { c = JSON.parse(localStorage.getItem(STATS_KEY) || 'null'); } catch (e) {}
+  if (!c || !Array.isArray(c.strats) || !Array.isArray(c.stats)) c = { strats: null, stats: ['net', 'winRate', 'profitFactor', 'maxDDPct', 'trades'] };
+  return c;
+}
+function saveStatsCfg(c) { try { localStorage.setItem(STATS_KEY, JSON.stringify(c)); } catch (e) {} }
+// Every strategy that can be compared: the one open in the backtester, then the saved ones.
+function statsPool() {
+  const pool = [];
+  if (STRAT) pool.push({ id: '__cur', name: 'Open now: ' + (STRAT.name || 'Strategy'), spec: STRAT, ver: JSON.stringify(STRAT) });
+  if (USER) SV.strategies.forEach(r => pool.push({ id: r.id, name: r.name, spec: rowSpec(r), ver: r.updated_at + r.name }));
+  else Object.entries(savedList()).forEach(([k, v]) => pool.push({ id: k, name: k, spec: Object.assign(clone(v), { name: k }), ver: JSON.stringify(v) }));
+  return pool;
+}
+function statsPicked() {
+  const pool = statsPool(), c = statsCfg();
+  if (!c.strats) return pool.filter(p => p.id !== '__cur').slice(0, 3).concat(pool.length === 1 ? pool : []);
+  return c.strats.map(id => pool.find(p => p.id === id)).filter(Boolean);
+}
+function statsHTML() {
+  const c = statsCfg(), pool = statsPool(), picked = statsPicked(), ids = new Set(picked.map(p => p.id));
+  if (!c.strats) { c.strats = picked.map(p => p.id); }
+  const chip = (kind, v, label, on) => `<label class="pill"><input type="checkbox" data-pick="${kind}" value="${esc(v)}"${on ? ' checked' : ''}>${esc(label)}</label>`;
+  const edit = STATS_EDIT ? `<div class="pick">
+      <p class="pick-l">Strategies to compare</p><div class="pills">${pool.map(p => chip('s', p.id, p.id === '__cur' ? p.name : p.name, ids.has(p.id))).join('') || '<span class="hint">Save a strategy first.</span>'}</div>
+      <p class="pick-l">Numbers to show</p><div class="pills">${STAT_DEFS.map(([k, l]) => chip('k', k, l, c.stats.includes(k))).join('')}</div></div>` : '';
+  const data = FILE ? esc(FILE === SAMPLE_NAME ? 'the simulated sample' : FILE) : 'no data yet';
+  const cards = picked.length ? picked.map(p => `<article class="scard" data-stat="${esc(p.id)}"><div class="scard-h"><button class="btn link nm" type="button" data-act="stats-open" data-id="${esc(p.id)}" title="Open in the backtester">${esc(p.name)}</button></div>
+      <div class="spark" aria-hidden="true"></div><dl class="sdl"><div class="hint">Running…</div></dl></article>`).join('')
+    : `<p class="hint" style="padding:8px 4px">Choose up to six strategies to compare side by side.</p>`;
+  return `<aside class="box stats-box" id="sec-stats" aria-labelledby="h-stats"><div class="box-head"><h2 id="h-stats">Statistics</h2><div class="tools"><button class="btn small${STATS_EDIT ? ' primary' : ''}" type="button" data-act="stats-edit" aria-expanded="${STATS_EDIT}">${STATS_EDIT ? 'Done' : 'Choose'}</button></div></div>
+    <p class="box-note">Each strategy run on ${data}, over all of it.</p>${edit}<div class="scards">${cards}</div></aside>`;
+}
+function spark(eq) {
+  const n = eq.length; if (n < 2) return '';
+  const step = Math.max(1, Math.floor(n / 120)), pts = []; for (let i = 0; i < n; i += step) pts.push(eq[i] || eq[0]); pts.push(eq[n - 1]);
+  let lo = Math.min(...pts), hi = Math.max(...pts); if (hi === lo) { hi += 1; lo -= 1; }
+  const d = pts.map((v, i) => (i ? 'L' : 'M') + (i / (pts.length - 1) * 100).toFixed(2) + ' ' + (36 - (v - lo) / (hi - lo) * 32 - 2).toFixed(2)).join(' ');
+  return `<svg viewBox="0 0 100 36" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+let statsJob = 0;
+function fillStats() {
+  if (!RAW) return;
+  const job = ++statsJob, picked = statsPicked(), keys = statsCfg().stats, defs = STAT_DEFS.filter(d => keys.includes(d[0]));
+  // run one strategy per frame so the page stays responsive on big files
+  const step = i => {
+    if (job !== statsJob || i >= picked.length) return;
+    const p = picked[i], card = document.querySelector(`.scard[data-stat="${CSS.escape(p.id)}"]`);
+    if (card) {
+      const key = p.id + '|' + p.ver + '|' + FILE + '|' + RAW.t.length;
+      let r = statsCache.get(key);
+      if (!r) {
+        try { const spec = BT.normalize(clone(p.spec)); if (RAW.symbol && RAW.symbol !== spec.symbol) { spec.symbol = RAW.symbol; spec.market = BT.marketFor(RAW.symbol); } const out = BT.run(RAW, spec); r = { s: out.stats, eq: out.equity }; }
+        catch (err) { r = { err: err.message }; }
+        statsCache.set(key, r);
+      }
+      card.querySelector('.spark').innerHTML = r.err ? '' : spark(r.eq);
+      card.querySelector('.sdl').innerHTML = r.err ? `<div class="hint">${esc(r.err)}</div>` : !defs.length ? '<div class="hint">Choose some numbers to show.</div>'
+        : defs.map(([, l, f, c]) => `<div><dt>${esc(l)}</dt><dd class="num ${c ? c(r.s) : ''}">${esc(f(r.s))}</dd></div>`).join('');
+    }
+    requestAnimationFrame(() => step(i + 1));
+  };
+  requestAnimationFrame(() => step(0));
+}
+async function importLocal(b) {
+  const all = savedList(), names = Object.keys(all); if (!names.length) return;
+  busy(b, true); let ok = 0;
+  for (const k of names) {
+    try { const row = await Store.saveStrategy(null, k.slice(0, 120), BT.normalize(all[k])); SV.strategies.unshift(row); delete all[k]; ok++; }
+    catch (err) { toast('Could not add “' + k + '”: ' + err.message); break; }
+  }
+  try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (e) {}
+  renderHome(); if (ok) toast('Added ' + plural(ok, 'strategy', 'strategies') + ' to your account.');
+}
+
+// About opens the landing page's About pop-up right here instead of leaving the backtester.
+$('#aboutLink').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); $('#aboutDlg').showModal(); });
+$('#aboutDlg [data-close]').addEventListener('click', () => $('#aboutDlg').close());
+$('#aboutDlg').addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
+
 /* ---------- first-visit tour ---------- */
 const TOUR_KEY = 'caffeine.tour.done';
 const TOUR = [
   { view: 'home', t: 'Welcome to Caffeine', b: 'This is your home page, the first thing you see after signing in. Here is a quick look around. It takes under a minute.' },
   { view: 'home', el: '#sec-strategies', t: 'Your strategies', b: 'Everything you save from the backtester lands here. Make folders, then drag strategies into them. Folders can go inside other folders too.' },
   { view: 'home', el: '#sec-datasets', t: 'Your price data', b: 'Upload CSVs exported from TradingView, MetaTrader or your broker, and sort them into folders the same way. A simulated sample is always here to practise on.' },
-  { view: 'home', el: '#openWork', t: 'Open the backtester', b: 'Pick up where you left off, or click any strategy or file above to open it.' },
+  { view: 'home', el: '#sec-stats', t: 'Compare at a glance', b: 'Pick which strategies and which numbers to show here. Each one is run on the price data you have open, so you can compare them side by side.' },
+  { view: 'home', el: '#openWork', t: 'Open the backtester', b: 'Pick up where you left off, or click a strategy to open it. Clicking a CSV shows its details, where you can rename it or use it.' },
   { view: 'work', el: '#builder', t: 'Build the rules', b: 'Set the session, entry conditions, stops, targets and position size. Every change re-runs the test straight away.' },
   { view: 'work', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
   { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }
@@ -963,10 +1198,11 @@ document.addEventListener('keydown', e => {
 
 /* ---------- start ---------- */
 function start(text, name) {
-  RAW = BT.parseCSV(text, SAMPLE_FILE); FILE = name;
+  RAW = BT.parseCSV(text, SAMPLE_FILE); FILE = name; SAMPLE_META = { n: RAW.t.length, a: RAW.t[0] * 1000, b: RAW.t[RAW.t.length - 1] * 1000 };
   let saved = null; try { saved = JSON.parse(localStorage.getItem('bt.current') || 'null'); } catch (e) {}
   STRAT = saved ? BT.normalize(saved) : fromPreset('nyo');
   if (!STRAT.symbol) STRAT.symbol = RAW.symbol || 'EURUSD';
+  if (savedList()[STRAT.name]) GUEST_CUR = STRAT.name;
   setupDataBar(); renderBuilder(); renderDataSel(); runNow(); renderHome();
 }
 renderAccount();
