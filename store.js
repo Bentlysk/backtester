@@ -82,6 +82,8 @@ const Store = {
     if (section !== 'strategies' && section !== 'datasets') throw new Error('Unknown section.');
     must(await sb.from(section).update({ folder_id: folder_id || null }).eq('id', id));
   },
+  // Small per-account preferences kept with the user (e.g. whether the built-in sample is hidden).
+  async setPrefs(data) { if (sb && user) { try { await sb.auth.updateUser({ data }); } catch (e) {} } },
   async markTourSeen() { if (sb && user) { try { await sb.auth.updateUser({ data: { tour_done: true } }); } catch (e) {} } },
 
   async deleteAccount(password) {
