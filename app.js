@@ -153,19 +153,32 @@ function saveHTML(s, saved) {
 }
 
 let REBUILDING = false;
+// Every settings card starts open; one the user closes stays closed while the page is open.
+const CLOSED = new Set();
+const cardOpen = k => ` data-card="${k}"` + (CLOSED.has(k) ? '' : ' open');
+// Settings cards pack like masonry: each card spans as many 4px grid rows as it is tall, so a
+// closed card leaves no gap and the next card moves up into the space.
+const packRO = typeof ResizeObserver === 'function' ? new ResizeObserver(() => requestAnimationFrame(packCards)) : null;
+function packCards() {
+  const b = $('#builder'); if (!b || getComputedStyle(b).display !== 'grid') { b && b.querySelectorAll('.savebar,details.sec').forEach(d => d.style.gridRowEnd = ''); return; }
+  const gap = parseFloat(getComputedStyle(b).columnGap) || 20;
+  b.querySelectorAll('.savebar,details.sec').forEach(d => { d.style.gridRowEnd = 'span ' + Math.ceil((d.getBoundingClientRect().height + gap) / 4); });
+}
+addEventListener('resize', () => requestAnimationFrame(packCards));
+$('#builder').addEventListener('toggle', e => { const d = e.target; if (REBUILDING || !d.dataset || !d.dataset.card) return; d.open ? CLOSED.delete(d.dataset.card) : CLOSED.add(d.dataset.card); }, true);
 function renderBuilder() {
   if (!STRAT) return;
   const s = STRAT, saved = savedList(), x = s.exit;
   REBUILDING = true;
   try { $('#builder').innerHTML = `<div class="savebar" id="saveBar"></div>
-  <details class="sec" open><summary>Strategy</summary><div class="fields">
+  <details class="sec"${cardOpen('strategy')}><summary>Strategy</summary><div class="fields">
     <label class="f span2">Name<input type="text" data-k="name" value="${esc(s.name || '')}"></label>
     <label class="f">Start from a preset<select id="preset"><option value="">Choose…</option>${Object.entries(PRESET_NAMES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
     <label class="f">Trade direction${sel('direction', [['both', 'Long and short'], ['long', 'Long only'], ['short', 'Short only']], s.direction)}</label>
     <div class="f span2" style="grid-column:1/-1"><span>Indicators (listed first when you add bricks)</span><div class="pills" style="margin:4px 0 0">${indList().map(([k, l]) => `<label class="pill"><input type="checkbox" data-ind="${k}"${(s.indicators || []).includes(k) ? ' checked' : ''}>${esc(l)}</label>`).join('')}</div></div>
   </div></details>
 
-  <details class="sec"><summary>Market and costs<span class="sum-note">${esc(s.symbol || '')} · ${fmtNum(s.costs.spreadPips, 1)} pip spread · $${fmtNum(s.costs.commissionPerLot, 2)}/lot</span></summary><div class="fields">
+  <details class="sec"${cardOpen('market')}><summary>Market and costs<span class="sum-note">${esc(s.symbol || '')} · ${fmtNum(s.costs.spreadPips, 1)} pip spread · $${fmtNum(s.costs.commissionPerLot, 2)}/lot</span></summary><div class="fields">
     <label class="f">Symbol<input type="text" data-k="symbol" data-rr value="${esc(s.symbol || '')}" maxlength="10"></label>
     <label class="f">Starting balance ($)${num('account.balance', s.account.balance, 'balance', 100, 0)}</label>
     <label class="f">Pip size${num('market.pip', s.market.pip, 'pip size', 'any', 0)}</label>
@@ -175,7 +188,7 @@ function renderBuilder() {
     <label class="f">Slippage (pips)${num('costs.slippagePips', s.costs.slippagePips, 'slippage', 0.1, 0)}</label>
   </div></details>
 
-  <details class="sec"><summary>Session<span class="sum-note">${esc((TZS.find(t => t[0] === s.session.tz) || [0, s.session.tz])[1])} · ${s.session.from === s.session.to ? 'all day' : esc(s.session.from + '–' + s.session.to)}</span></summary><div class="fields">
+  <details class="sec"${cardOpen('session')}><summary>Session<span class="sum-note">${esc((TZS.find(t => t[0] === s.session.tz) || [0, s.session.tz])[1])} · ${s.session.from === s.session.to ? 'all day' : esc(s.session.from + '–' + s.session.to)}</span></summary><div class="fields">
     <label class="f">Time zone${sel('session.tz', TZS, s.session.tz, 'data-rr')}</label>
     <label class="f">Trading day starts${`<input type="time" data-k="session.dayStart" value="${esc(s.session.dayStart)}">`}</label>
     <label class="f">Take entries from<input type="time" data-k="session.from" value="${esc(s.session.from)}"></label>
@@ -185,7 +198,7 @@ function renderBuilder() {
     <label class="f">Max trades per day (0 = no limit)${num('session.maxTradesPerDay', s.session.maxTradesPerDay, 'max trades per day', 1, 0)}</label>
   </div></details>
 
-  <details class="sec"${s.ranges.length ? ' open' : ''}><summary>Opening ranges<span class="sum-note">${s.ranges.length || 'none'}</span></summary>
+  <details class="sec"${cardOpen('ranges')}><summary>Opening ranges<span class="sum-note">${s.ranges.length || 'none'}</span></summary>
     <p class="hint">The high and low of the bars inside a time window each day. Use them in conditions, stops and targets once the window has closed.</p>
     ${s.ranges.map((r, i) => `<div class="rule"><div class="rule-top"><span class="chip">Range ${i + 1}</span><button class="btn x" type="button" data-del="ranges.${i}" aria-label="Remove range ${i + 1}">×</button></div>
       <div class="fields" style="padding:0"><label class="f">Starts at<input type="time" data-k="ranges.${i}.start" data-rr value="${esc(r.start)}"></label><label class="f">Length (minutes)${num('ranges.' + i + '.minutes', r.minutes, 'minutes', 1, 1)}</label></div></div>`).join('')}
@@ -193,7 +206,7 @@ function renderBuilder() {
   </details>
 
 
-  <details class="sec" open><summary>Exits</summary><div class="fields">
+  <details class="sec"${cardOpen('exits')}><summary>Exits</summary><div class="fields">
     ${specHTML(x.stop, 'exit.stop', STOP_T, 'Stop loss')}
     ${specHTML(x.target, 'exit.target', TGT_T, 'Take profit')}
     <label class="f span2">Trailing stop${sel('exit.trail.type', [['none', 'None'], ['pips', 'Pips behind the best price'], ['atr', 'ATR multiple behind the best price']], x.trail.type, 'data-spec')}</label>
@@ -205,17 +218,18 @@ function renderBuilder() {
     <label class="f span2">If one bar hits both stop and target${sel('exit.sameBar', [['stopFirst', 'Assume the stop hit first (cautious)'], ['targetFirst', 'Assume the target hit first']], x.sameBar)}</label>
   </div></details>
 
-  <details class="sec" open><summary>Position size</summary><div class="fields">
+  <details class="sec"${cardOpen('size')}><summary>Position size</summary><div class="fields">
     <label class="f span2">Size each trade by${sel('sizing.type', [['riskPct', '% of balance at risk'], ['riskUsd', 'Fixed $ at risk'], ['lots', 'Fixed lots']], s.sizing.type, 'data-rr')}</label>
     <label class="f">${s.sizing.type === 'riskPct' ? 'Risk per trade (%)' : s.sizing.type === 'riskUsd' ? 'Risk per trade ($)' : 'Lots'}${num('sizing.value', s.sizing.value, 'size', s.sizing.type === 'lots' ? 0.01 : 0.1, 0)}</label>
     <label class="f">Max lots${num('sizing.maxLots', s.sizing.maxLots, 'max lots', 0.01, 0.01)}</label>
   </div></details>
 
-  <details class="sec"${USER ? ' open' : ''}><summary>${USER ? 'Your strategies' : 'Save and share'}<span class="sum-note">${USER ? SV.strategies.length + ' saved' : ''}</span></summary>
+  <details class="sec"${cardOpen('save')}><summary>${USER ? 'Your strategies' : 'Save and share'}<span class="sum-note">${USER ? SV.strategies.length + ' saved' : ''}</span></summary>
     ${saveHTML(s, saved)}
     <label class="f">Strategy as JSON (the same format the AI will write)<textarea id="json" spellcheck="false"></textarea></label>
     <div class="row-actions" style="padding-top:8px"><button class="btn small" type="button" data-copyjson>Copy JSON</button><button class="btn small" type="button" data-applyjson>Apply pasted JSON</button></div>
   </details>`; } finally { REBUILDING = false; }
+  if (packRO) { packRO.disconnect(); $('#builder').querySelectorAll('.savebar,details.sec').forEach(d => packRO.observe(d)); } packCards();
   $('#json').value = JSON.stringify(STRAT, null, 2);
   renderSaveBar();
   syncFlow();
@@ -439,7 +453,6 @@ for (const id of ['#fileDlg', '#dataDlg', '#newDlg', '#stratDlg']) {
 $('#from').addEventListener('change', scheduleRun);
 $('#to').addEventListener('change', scheduleRun);
 $('#tf').addEventListener('change', e => { STRAT.timeframe = e.target.value; focusTrade = -1; scheduleRun(); });
-$('#uploadBtn').addEventListener('click', () => $('#file').click());
 $('#file').addEventListener('change', e => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; });
 let dragN = 0;
 addEventListener('dragenter', e => { if ([...(e.dataTransfer.types || [])].includes('Files')) { dragN++; $('#drop').classList.add('on'); } });
@@ -906,11 +919,19 @@ function showView(v, push = true, tab) {
   if (push && location.hash !== want) history.pushState(null, '', want || location.pathname + location.search);
   document.title = v === 'home' ? 'Caffeine · Home' : TAB === 'results' ? 'Caffeine · Results' : 'Caffeine · Strategy';
   document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === TAB ? 'page' : 'false'));
+  slideTabs();
   if (v === 'home') { renderHome(); if (USER && push) refreshLists(); }
   if (v === 'work' && TAB === 'strategy' && window.Flow) Flow.shown();
   scrollTo(0, 0);
 }
 const showTab = (t, push = true) => showView('work', push, t);
+// The dark highlight behind the current page's name slides between Strategy and Results.
+function slideTabs() {
+  const nav = $('#workTabs'), b = nav && nav.querySelector(`[data-tab="${TAB}"]`); if (!b || !b.offsetWidth) return;
+  nav.style.setProperty('--tx', b.offsetLeft + 'px'); nav.style.setProperty('--tw', b.offsetWidth + 'px');
+  if (!nav.classList.contains('ready')) requestAnimationFrame(() => nav.classList.add('ready'));
+}
+addEventListener('resize', slideTabs); if (document.fonts) document.fonts.ready.then(slideTabs);
 addEventListener('popstate', () => { const h = location.hash; showView(h === '#backtest' || h === '#results' ? 'work' : 'home', false, h === '#results' ? 'results' : 'strategy'); });
 document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $('#sumBar').addEventListener('click', e => { if (e.target.closest('[data-toresults]')) showTab('results'); });
