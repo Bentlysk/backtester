@@ -489,10 +489,16 @@ function openAuth(mode, msg) {
 }
 $('#authLinks').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) openAuth(b.dataset.mode); });
 $('#authClose').addEventListener('click', () => $('#authDlg').close());
+$('#authGo').addEventListener('animationend', e => e.currentTarget.classList.remove('nope'));
+// Clicking the dimmed backdrop closes the pop-up, as on the landing page.
+$('#authDlg').addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return;
+  const r = d.querySelector('.card').getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
 $('#authForm').addEventListener('submit', async e => {
   e.preventDefault();
   const email = $('#authEmail').value.trim(), pw = $('#authPw').value, msg = $('#authMsg'), go = $('#authGo');
-  const say = (t, ok) => { msg.textContent = t; msg.className = 'dlg-msg ' + (ok ? 'good' : 'bad'); };
+  const say = (t, ok) => { msg.textContent = t; msg.className = 'dlg-msg'; void msg.offsetWidth; msg.className = 'dlg-msg ' + (ok ? 'good' : 'bad');
+    if (!ok) { go.classList.remove('nope'); void go.offsetWidth; go.classList.add('nope'); } };
   go.disabled = true;
   try {
     if (AUTH_MODE === 'in') { await Store.signIn(email, pw); $('#authDlg').close(); toast('Signed in.'); }
