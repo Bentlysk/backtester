@@ -448,7 +448,7 @@ $('#fileForm').addEventListener('submit', async e => {
 });
 $('#fileUse').addEventListener('click', () => { const id = FILE_OPEN; $('#fileDlg').close(); useDataset(id).then(() => showView('work')); });
 $('#fileDel').addEventListener('click', e => confirmClick(e.currentTarget, () => { $('#fileDlg').close(); deleteItem('datasets', FILE_OPEN); }));
-for (const id of ['#fileDlg', '#dataDlg', '#newDlg']) {
+for (const id of ['#fileDlg', '#dataDlg', '#newDlg', '#stratDlg']) {
   $(id).querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => $(id).close()));
   $(id).addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
@@ -970,9 +970,7 @@ function deleteItem(sec, id) {
 function openStrategy(spec, name, id, gkey) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; GUEST_CUR = gkey || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work'); loadStratData(STRAT); }
 function openItem(sec, id) {
   if (sec === 'strategies') {
-    if (USER) { const r = SV.strategies.find(x => x.id === id); if (r) openStrategy(r.spec, r.name, r.id); }
-    else { const s = savedList()[id]; if (s) openStrategy(s, null, null, id); }
-    return;
+    return openStratDetails(id);
   }
   openFileDetails(id);
 }
@@ -1246,6 +1244,76 @@ $('#newForm').addEventListener('submit', e => {
 });
 ['#newName', '#newData'].forEach(id => $(id).addEventListener('animationend', e => e.currentTarget.classList.remove('nope')));
 
+/* ---------- Strategy details pop-up: what a saved strategy does and how it fares on the open data ---------- */
+let STRAT_OPEN = null;
+const opName = Object.fromEntries(OPS);
+function opText(o) {
+  if (!o) return '?';
+  const ago = o.shift ? ' (' + plural(o.shift, 'bar') + ' ago)' : '';
+  switch (o.kind) {
+    case 'price': return 'Price ' + o.field + ago;
+    case 'value': return String(o.value);
+    case 'sma': case 'ema': return o.kind.toUpperCase() + ' ' + o.period + (o.source && o.source !== 'close' ? ' of ' + o.source : '') + ago;
+    case 'rsi': case 'atr': return o.kind.toUpperCase() + ' ' + o.period + ago;
+    case 'highest': return 'Highest high ' + o.period + ago;
+    case 'lowest': return 'Lowest low ' + o.period + ago;
+    case 'range': return 'Opening range ' + ({ high: 'high', low: 'low', mid: 'middle' }[o.side] || o.side) + ago;
+    case 'prevDay': return 'Previous day ' + o.side + ago;
+    case 'column': return 'Column ' + o.name + ago;
+  }
+  return o.kind;
+}
+function specText(x, isStop) {
+  switch (x && x.type) {
+    case 'pips': return x.value + ' pips'; case 'pct': return x.value + '% of price'; case 'r': return x.value + 'R';
+    case 'atr': return x.mult + ' × ATR ' + x.period; case 'level': return 'At ' + opText(x.long).toLowerCase() + ' (longs)';
+  }
+  return isStop ? 'No stop' : 'None';
+}
+function openStratDetails(id) {
+  const m = mineList().find(x => x.id === id); if (!m) return;
+  STRAT_OPEN = id;
+  const s = BT.normalize(clone(m.spec)), it = items('strategies').find(i => i.id === id), row = USER ? SV.strategies.find(r => r.id === id) : null;
+  $('#stratTitle').textContent = m.name;
+  $('#stratMeta').textContent = [row ? 'Edited ' + shortDate(row.updated_at) : 'Saved in this browser', it && it.folder ? 'In ' + folderPath(it.folder) : '', (TZS.find(t => t[0] === s.session.tz) || [0, s.session.tz])[1] + (s.session.from === s.session.to ? ', all day' : ', ' + s.session.from + '–' + s.session.to)].filter(Boolean).join(' · ');
+  // run it on the open data, the same way the statistics panel does
+  let r = null, err = '';
+  if (RAW) { try { const sp = clone(s); if (RAW.symbol && RAW.symbol !== sp.symbol) { sp.symbol = RAW.symbol; sp.market = BT.marketFor(RAW.symbol); } r = BT.run(RAW, sp); } catch (e) { err = e.message; } }
+  $('#stratSpark').innerHTML = r ? spark(r.equity) : '';
+  const st = r && r.stats, data = FILE === SAMPLE_NAME ? 'the simulated sample' : FILE || 'no data';
+  $('#stratStats').innerHTML = st ? [['Net P&L', fmtMoney(st.net, true), cls(st.net)], ['Trades', String(st.trades)], ['Win rate', fmtPct(st.winRate)], ['Profit factor', fmtNum(st.profitFactor), cls(st.profitFactor - 1)], ['Max drawdown', fmtPct(-st.maxDDPct), st.maxDDPct > 0 ? 'neg' : '']]
+      .map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="num ${c || ''}">${esc(v)}</dd>`).join('') + `<dt>Run on</dt><dd>${esc(data)}</dd>`
+    : `<dt>Results</dt><dd>${esc(err || 'Load some price data to see how it does.')}</dd>`;
+  const side = k => { const e = s.entry[k], on = s.direction === 'both' || s.direction === k;
+    if (!on) return `<li class="none"><span>${k === 'long' ? 'Long' : 'Short'}</span>Turned off</li>`;
+    if (!e.conditions.length) return `<li class="none"><span>${k === 'long' ? 'Long' : 'Short'}</span>No conditions</li>`;
+    return `<li><span>${k === 'long' ? 'Long' : 'Short'}</span><div>${e.conditions.map(c => esc(opText(c.left) + ' ' + opName[c.op] + ' ' + opText(c.right))).join(e.match === 'all' ? '<br>and ' : '<br>or ')}</div></li>`; };
+  const x = s.exit, sz = s.sizing, files = stratFiles(s), inds = (s.indicators && s.indicators.length ? s.indicators : kindsIn(s)).map(k => (IND.find(i => i[0] === k) || [0, k])[1]);
+  $('#stratRules').innerHTML = `<h3>Entries</h3><ul class="rules-l">${side('long')}${side('short')}</ul>
+    <h3>Exits and size</h3><ul class="rules-l"><li><span>Stop</span>${esc(specText(x.stop, true))}</li><li><span>Target</span>${esc(specText(x.target))}</li>${x.trail.type !== 'none' ? `<li><span>Trail</span>${esc(specText(x.trail))}</li>` : ''}
+      <li><span>Size</span>${esc(sz.type === 'riskPct' ? sz.value + '% of balance at risk' : sz.type === 'riskUsd' ? '$' + sz.value + ' at risk' : plural(sz.value, 'lot'))}</li></ul>
+    <h3>Uses</h3><ul class="rules-l"><li><span>Indicators</span>${esc(inds.join(', ') || 'Price only')}</li>${files.length ? `<li><span>Data</span>${esc(files.map(f => f.name).join(', '))}</li>` : ''}</ul>`;
+  $('#stratDel').textContent = 'Delete strategy'; delete $('#stratDel').dataset.armed;
+  $('#stratDlg').showModal();
+}
+// The Open button turns black and grows over the whole screen, the backtester opens underneath, then the black fades away.
+$('#stratOpen').addEventListener('click', e => {
+  const id = STRAT_OPEN, m = mineList().find(x => x.id === id), dlg = $('#stratDlg'), f = $('#stratFill'), b = e.currentTarget; if (!m) return;
+  const go = () => openStrategy(m.spec, USER ? m.name : null, USER ? id : null, USER ? null : id);
+  if (reduceMotion()) { dlg._instant = true; dlg.close(); return go(); }
+  const r = b.getBoundingClientRect(), d = Math.hypot(innerWidth, innerHeight);
+  f.className = 'fill'; Object.assign(f.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: '999px' });
+  void f.offsetWidth; f.classList.add('on');
+  Object.assign(f.style, { left: (r.left + r.width / 2 - d) + 'px', top: (r.top + r.height / 2 - d) + 'px', width: 2 * d + 'px', height: 2 * d + 'px', borderRadius: '50%' });
+  setTimeout(() => {
+    // fully black: hand the cover over to the page curtain, close the pop-up under it, open the backtester, then fade
+    const de = document.documentElement; de.classList.remove('arrive'); void de.offsetWidth;
+    de.classList.add('arrive'); dlg._instant = true; dlg.close(); f.className = 'fill'; go();
+    setTimeout(() => de.classList.remove('arrive'), 1100);
+  }, 650);
+});
+$('#stratDel').addEventListener('click', e => confirmClick(e.currentTarget, () => { $('#stratDlg').close(); deleteItem('strategies', STRAT_OPEN); }));
+
 // About opens the landing page's About pop-up right here instead of leaving the backtester.
 $('#aboutLink').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); $('#aboutDlg').showModal(); });
 $('#aboutDlg [data-close]').addEventListener('click', () => $('#aboutDlg').close());
@@ -1289,7 +1357,7 @@ function tourShow() {
 function tourTarget() {
   const s = TOUR[TI], el = s.el && document.querySelector(s.el), card = $('#tourCard');
   const vw = document.documentElement.clientWidth, vh = innerHeight, cw = card.offsetWidth, ch = card.offsetHeight, m = 16, pad = 8;
-  if (!el) return { h: { l: vw / 2, t: vh * .45, w: 0, h: 0 }, c: { l: (vw - cw) / 2, t: Math.max(m, (vh - ch) / 2) } };
+  if (!el) return { i: TI, h: { l: vw / 2, t: vh * .45, w: 0, h: 0 }, c: { l: (vw - cw) / 2, t: Math.max(m, (vh - ch) / 2) } };
   const r = el.getBoundingClientRect(), L = Math.max(r.left - pad, 4), T = Math.max(r.top - pad, 4), R = Math.min(r.right + pad, vw - 4), B = Math.min(r.bottom + pad, vh - 4);
   const clampY = y => Math.min(Math.max(m, y), vh - ch - m), clampX = x => Math.min(Math.max(m, x), vw - cw - m);
   let top, left;
@@ -1298,7 +1366,7 @@ function tourTarget() {
   else if (vw - R >= cw + 2 * m) { left = R + 16; top = clampY(T); }
   else if (L >= cw + 2 * m) { left = L - cw - 16; top = clampY(T); }
   else top = vh - ch - m;
-  return { h: { l: L, t: T, w: Math.max(0, R - L), h: Math.max(0, B - T) }, c: { l: left == null ? clampX(L) : left, t: top } };
+  return { i: TI, h: { l: L, t: T, w: Math.max(0, R - L), h: Math.max(0, B - T) }, c: { l: left == null ? clampX(L) : left, t: top } };
 }
 let TPOS = null, TANIM = 0;
 function tourApply(p) {
@@ -1308,12 +1376,13 @@ function tourApply(p) {
 function tourPlace() { if (TI < 0 || TANIM) return; TPOS = tourTarget(); tourApply(TPOS); }
 // Slow in, slow out.
 const easeInOut = u => u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
-// A gentle arc from a to b: a quadratic curve whose control point sits off the straight line,
-// on the upper side, by a fraction of the distance. Short hops stay nearly straight.
-function arcPath(a, b) {
-  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), k = d < 60 ? 0 : 0.28;
+// The path from a to b: a quadratic curve whose control point sits off the straight line by a
+// fraction of the distance, bulging up ('up') or down ('down'), or a straight line ('none').
+// Short hops stay straight.
+function arcPath(a, b, bend) {
+  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), k = bend === 'none' || d < 60 ? 0 : 0.28;
   let cx = (a.x + b.x) / 2 - dy * k, cy = (a.y + b.y) / 2 + dx * k;
-  if (cy > (a.y + b.y) / 2) { cx = (a.x + b.x) / 2 + dy * k; cy = (a.y + b.y) / 2 - dx * k; }
+  if ((cy > (a.y + b.y) / 2) === (bend !== 'down')) { cx = (a.x + b.x) / 2 + dy * k; cy = (a.y + b.y) / 2 - dx * k; }
   return u => ({ x: (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * cx + u * u * b.x, y: (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * cy + u * u * b.y });
 }
 function tourAnimate() {
@@ -1321,7 +1390,10 @@ function tourAnimate() {
   const to = tourTarget(), from = TPOS;
   if (!from || reduceMotion()) { TPOS = to; return tourApply(to); }
   const ctr = h => ({ x: h.l + h.w / 2, y: h.t + h.h / 2 });
-  const holeArc = arcPath(ctr(from.h), ctr(to.h)), cardArc = arcPath({ x: from.c.l, y: from.c.t }, { x: to.c.l, y: to.c.t });
+  // Only two moves arc, in either direction: step 4 to 5 bulges up, and 5 to 6 bulges down so it
+  // stays on screen. Every other move travels in a straight line.
+  const pair = Math.min(from.i, to.i) + '-' + Math.max(from.i, to.i), bend = pair === '3-4' ? 'up' : pair === '4-5' ? 'down' : 'none';
+  const holeArc = arcPath(ctr(from.h), ctr(to.h), bend), cardArc = arcPath({ x: from.c.l, y: from.c.t }, { x: to.c.l, y: to.c.t }, bend);
   const dist = Math.hypot(ctr(to.h).x - ctr(from.h).x, ctr(to.h).y - ctr(from.h).y), dur = Math.min(900, 450 + dist * .4), t0 = performance.now();
   const lerp = (a, b, u) => a + (b - a) * u;
   const frame = now => {

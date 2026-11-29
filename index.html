@@ -295,6 +295,20 @@ dialog #authGo{margin-top:4px}
 .new-acts{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:4px}
 #newDlg .nope{animation:nope .55s cubic-bezier(.36,.07,.19,.97)}
 @media(max-width:600px){.picklist .meta{display:none}}
+/* strategy details pop-up */
+#stratDlg{width:min(92vw,520px)}
+#stratDlg .meta-l{margin:6px 0 0;font-size:13px;color:var(--mute)}
+#stratDlg .spark{height:56px;margin:16px 0 4px}
+#stratDlg .facts{margin-top:8px}
+#stratDlg h3{font-size:13px;font-weight:500;color:var(--mute);margin:20px 0 6px;text-transform:uppercase;letter-spacing:.06em}
+.rules-l{list-style:none;margin:0;padding:0;font-size:14px}
+.rules-l li{padding:7px 0;border-top:1px solid var(--line);display:flex;gap:12px}
+.rules-l li>span:first-child{color:var(--mute);flex:none;width:64px}
+.rules-l li.none{color:var(--mute)}
+/* opening the backtester from a pop-up: the button turns black and grows over the screen, then fades, as on the landing page */
+.fill{position:fixed;background:#000;border-radius:999px;pointer-events:none;opacity:0;z-index:40}
+.fill.on{opacity:1;transition:left .6s cubic-bezier(.7,0,.2,1),top .6s cubic-bezier(.7,0,.2,1),width .6s cubic-bezier(.7,0,.2,1),height .6s cubic-bezier(.7,0,.2,1),border-radius .6s cubic-bezier(.7,0,.2,1)}
+.fill.out{opacity:0;transition:opacity .9s cubic-bezier(.45,0,.25,1) .05s}
 /* about pop-up, as on the landing page */
 #aboutDlg p{margin:10px 0 0;color:var(--mute);font-size:15px}
 #aboutDlg h3{font-size:13px;font-weight:500;color:var(--mute);margin:20px 0 0;text-transform:uppercase;letter-spacing:.06em}
@@ -428,6 +442,19 @@ dialog #authGo{margin-top:4px}
   </form>
  </div>
  <p class="dlg-msg bad" id="newMsg" role="alert"></p>
+</dialog>
+
+<dialog id="stratDlg" aria-labelledby="stratTitle">
+ <div class="card">
+  <button class="btn x" type="button" data-close aria-label="Close">×</button>
+  <h2 id="stratTitle">Strategy</h2>
+  <p class="meta-l" id="stratMeta"></p>
+  <div class="spark" id="stratSpark" aria-hidden="true"></div>
+  <dl class="facts" id="stratStats"></dl>
+  <div id="stratRules"></div>
+  <div class="row-actions" style="padding:18px 0 0"><button class="btn small primary" type="button" id="stratOpen">Open in the backtester</button><button class="btn small" type="button" id="stratDel">Delete strategy</button></div>
+  <div class="fill" id="stratFill" aria-hidden="true"></div>
+ </div>
 </dialog>
 
 <div class="tour" id="tour" hidden>
