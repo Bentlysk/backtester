@@ -1289,7 +1289,7 @@ function tourShow() {
 function tourTarget() {
   const s = TOUR[TI], el = s.el && document.querySelector(s.el), card = $('#tourCard');
   const vw = document.documentElement.clientWidth, vh = innerHeight, cw = card.offsetWidth, ch = card.offsetHeight, m = 16, pad = 8;
-  if (!el) return { h: { l: vw / 2, t: vh * .45, w: 0, h: 0 }, c: { l: (vw - cw) / 2, t: Math.max(m, (vh - ch) / 2) } };
+  if (!el) return { i: TI, h: { l: vw / 2, t: vh * .45, w: 0, h: 0 }, c: { l: (vw - cw) / 2, t: Math.max(m, (vh - ch) / 2) } };
   const r = el.getBoundingClientRect(), L = Math.max(r.left - pad, 4), T = Math.max(r.top - pad, 4), R = Math.min(r.right + pad, vw - 4), B = Math.min(r.bottom + pad, vh - 4);
   const clampY = y => Math.min(Math.max(m, y), vh - ch - m), clampX = x => Math.min(Math.max(m, x), vw - cw - m);
   let top, left;
@@ -1298,7 +1298,7 @@ function tourTarget() {
   else if (vw - R >= cw + 2 * m) { left = R + 16; top = clampY(T); }
   else if (L >= cw + 2 * m) { left = L - cw - 16; top = clampY(T); }
   else top = vh - ch - m;
-  return { h: { l: L, t: T, w: Math.max(0, R - L), h: Math.max(0, B - T) }, c: { l: left == null ? clampX(L) : left, t: top } };
+  return { i: TI, h: { l: L, t: T, w: Math.max(0, R - L), h: Math.max(0, B - T) }, c: { l: left == null ? clampX(L) : left, t: top } };
 }
 let TPOS = null, TANIM = 0;
 function tourApply(p) {
@@ -1308,12 +1308,13 @@ function tourApply(p) {
 function tourPlace() { if (TI < 0 || TANIM) return; TPOS = tourTarget(); tourApply(TPOS); }
 // Slow in, slow out.
 const easeInOut = u => u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
-// A gentle arc from a to b: a quadratic curve whose control point sits off the straight line,
-// on the upper side, by a fraction of the distance. Short hops stay nearly straight.
-function arcPath(a, b) {
-  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), k = d < 60 ? 0 : 0.28;
+// The path from a to b: a quadratic curve whose control point sits off the straight line by a
+// fraction of the distance, bulging up ('up') or down ('down'), or a straight line ('none').
+// Short hops stay straight.
+function arcPath(a, b, bend) {
+  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), k = bend === 'none' || d < 60 ? 0 : 0.28;
   let cx = (a.x + b.x) / 2 - dy * k, cy = (a.y + b.y) / 2 + dx * k;
-  if (cy > (a.y + b.y) / 2) { cx = (a.x + b.x) / 2 + dy * k; cy = (a.y + b.y) / 2 - dx * k; }
+  if ((cy > (a.y + b.y) / 2) === (bend !== 'down')) { cx = (a.x + b.x) / 2 + dy * k; cy = (a.y + b.y) / 2 - dx * k; }
   return u => ({ x: (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * cx + u * u * b.x, y: (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * cy + u * u * b.y });
 }
 function tourAnimate() {
@@ -1321,7 +1322,10 @@ function tourAnimate() {
   const to = tourTarget(), from = TPOS;
   if (!from || reduceMotion()) { TPOS = to; return tourApply(to); }
   const ctr = h => ({ x: h.l + h.w / 2, y: h.t + h.h / 2 });
-  const holeArc = arcPath(ctr(from.h), ctr(to.h)), cardArc = arcPath({ x: from.c.l, y: from.c.t }, { x: to.c.l, y: to.c.t });
+  // Only two moves arc, in either direction: step 4 to 5 bulges up, and 5 to 6 bulges down so it
+  // stays on screen. Every other move travels in a straight line.
+  const pair = Math.min(from.i, to.i) + '-' + Math.max(from.i, to.i), bend = pair === '3-4' ? 'up' : pair === '4-5' ? 'down' : 'none';
+  const holeArc = arcPath(ctr(from.h), ctr(to.h), bend), cardArc = arcPath({ x: from.c.l, y: from.c.t }, { x: to.c.l, y: to.c.t }, bend);
   const dist = Math.hypot(ctr(to.h).x - ctr(from.h).x, ctr(to.h).y - ctr(from.h).y), dur = Math.min(900, 450 + dist * .4), t0 = performance.now();
   const lerp = (a, b, u) => a + (b - a) * u;
   const frame = now => {
