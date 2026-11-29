@@ -59,6 +59,18 @@ const Store = {
     must(await sb.from('datasets').delete().eq('id', row.id));
   },
 
+  async deleteAccount(password) {
+    need();
+    // confirm it is really them, then remove every stored file before the account itself
+    must(await sb.auth.signInWithPassword({ email: user.email, password }));
+    const folder = user.id;
+    const listed = must(await sb.storage.from('datasets').list(folder, { limit: 1000 })) || [];
+    const paths = listed.map(f => folder + '/' + f.name);
+    if (paths.length) must(await sb.storage.from('datasets').remove(paths));
+    must(await sb.rpc('delete_my_account'));
+    await sb.auth.signOut({ scope: 'local' });
+  },
+
   async listRuns() { need(); return must(await sb.from('runs').select('*').order('created_at', { ascending: false }).limit(200)); },
   async saveRun(run) { need(); return must(await sb.from('runs').insert(run).select('*').single()); },
   async deleteRun(id) { need(); must(await sb.from('runs').delete().eq('id', id)); }

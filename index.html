@@ -36,6 +36,7 @@ button{cursor:pointer}
 .btn{min-height:40px;padding:8px 14px;border:1px solid var(--line);background:var(--field);border-radius:6px;white-space:nowrap}
 .btn:hover{border-color:var(--mute)}
 .btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.btn.primary.danger{background:var(--down);border-color:var(--down);color:#fff}
 .btn.small{min-height:34px;padding:4px 10px;font-size:13px}
 .btn.link{border:0;background:none;color:var(--up);padding:4px 6px;min-height:34px}
 .btn.x{border:0;background:none;color:var(--mute);font-size:18px;line-height:1;padding:4px 8px;min-height:34px}
@@ -108,6 +109,8 @@ tbody tr:hover,tbody tr.sel{background:var(--panel)}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:6px;font-size:14px;opacity:0;transition:opacity .2s;z-index:10;pointer-events:none}
 .toast.on{opacity:1}
 .empty{padding:40px 0;color:var(--mute)}
+.sitefoot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 20px;padding:16px max(3vw,16px);border-top:1px solid var(--line);font-size:13px;color:var(--mute)}
+.sitefoot a{color:var(--up)}
 .acct{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;order:1}
 .top .data{order:2;flex-basis:100%;margin-left:0}
 dialog{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:22px;width:min(400px,calc(100vw - 32px))}
@@ -154,6 +157,11 @@ dialog form{display:flex;flex-direction:column;gap:12px}
   <section class="results" id="results" aria-live="polite"></section>
 </main>
 
+<footer class="sitefoot">
+  <span>Hypothetical results for research only, not financial advice.</span>
+  <nav aria-label="Legal"><a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="mailto:brwboyd@outlook.com">Contact</a></nav>
+</footer>
+
 <div class="drop" id="drop">Drop a CSV to load it</div>
 <div class="toast" id="toast" role="status"></div>
 
@@ -162,7 +170,8 @@ dialog form{display:flex;flex-direction:column;gap:12px}
     <div class="dlg-top"><h2 id="authTitle">Sign in</h2><button class="btn x" type="button" id="authClose" aria-label="Close">×</button></div>
     <p class="hint" id="authLead"></p>
     <label class="f" id="emailRow">Email<input type="email" id="authEmail" autocomplete="email" required></label>
-    <label class="f" id="pwRow">Password<input type="password" id="authPw" autocomplete="current-password" minlength="8" required></label>
+    <label class="f" id="pwRow"><span id="pwLabel">Password</span><input type="password" id="authPw" autocomplete="current-password" minlength="8" required></label>
+    <p class="hint" id="legal" style="margin:0;display:none">By creating an account you agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</p>
     <p class="dlg-msg" id="authMsg" role="alert"></p>
     <button class="btn primary" type="submit" id="authGo" style="width:100%">Sign in</button>
     <div class="dlg-links" id="authLinks"></div>
