@@ -46,12 +46,18 @@ const Store = {
     const path = user.id + '/' + (root.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)) + '.csv';
     must(await sb.storage.from('datasets').upload(path, file, { contentType: 'text/csv', upsert: false }));
     try {
-      return must(await sb.from('datasets').insert(Object.assign({}, meta, { storage_path: path })).select('*').single());
+      let r = await sb.from('datasets').insert(Object.assign({}, meta, { storage_path: path })).select('*').single();
+      if (r.error && 'source' in meta && /source/.test(r.error.message || '')) {   // database not updated yet: save without it
+        const m = Object.assign({}, meta); delete m.source;
+        r = await sb.from('datasets').insert(Object.assign(m, { storage_path: path })).select('*').single();
+      }
+      return must(r);
     } catch (err) {
       await sb.storage.from('datasets').remove([path]);      // don't leave an orphaned file behind
       throw err;
     }
   },
+  async renameDataset(id, name) { need(); must(await sb.from('datasets').update({ name }).eq('id', id)); },
   async downloadDataset(row) { need(); const blob = must(await sb.storage.from('datasets').download(row.storage_path)); return await blob.text(); },
   async deleteDataset(row) {
     need();

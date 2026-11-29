@@ -57,6 +57,9 @@ create table if not exists public.folders (
 alter table public.strategies add column if not exists folder_id uuid;
 alter table public.datasets   add column if not exists folder_id uuid;
 
+-- Where a CSV came from (TradingView, MetaTrader, …), guessed by the app when it is uploaded.
+alter table public.datasets   add column if not exists source text check (char_length(source) <= 80);
+
 -- A folder can only point at a folder that belongs to the same user. If a folder is
 -- deleted anyway, what was inside it drops back to the top level.
 do $$
