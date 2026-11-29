@@ -333,11 +333,13 @@ function loadFile(f) {
     let d;
     try { d = BT.parseCSV(String(rd.result), f.name); } catch (err) { return toast('Could not read that file: ' + err.message); }
     useData(d, f.name, null);
+    if (!USER) addGuestFile(f.name, d);
+    renderHome();
     if (!USER) return toast('Loaded ' + d.t.length.toLocaleString() + ' bars from ' + f.name + '.' + (Store.available() ? ' Sign in to keep files.' : ''));
     toast('Loaded ' + d.t.length.toLocaleString() + ' bars. Saving to your account…');
     Store.uploadDataset(f, { name: f.name.slice(0, 200), symbol: (d.symbol || '').slice(0, 20) || null, bar_seconds: d.barSec, bar_count: d.t.length,
       first_bar: new Date(d.t[0] * 1000).toISOString(), last_bar: new Date(d.t[d.t.length - 1] * 1000).toISOString(), size_bytes: f.size })
-      .then(row => { SV.datasets.unshift(row); if (RAW === d) CUR_DS = row; renderDataSel(); toast('Saved ' + f.name + ' to your account.'); },
+      .then(row => { SV.datasets.unshift(row); if (RAW === d) CUR_DS = row; renderDataSel(); renderHome(); toast('Saved ' + f.name + ' to your account.'); },
             err => toast('Loaded, but not saved to your account: ' + err.message));
   };
   rd.onerror = () => toast('Could not read that file.');
@@ -521,12 +523,14 @@ $('#authForm').addEventListener('submit', async e => {
   go.disabled = false;
 });
 async function refreshAll() {
-  if (!USER) { SV.strategies = []; SV.datasets = []; SV.runs = []; CUR_ID = null; CUR_DS = null; }
+  if (!USER) { SV.strategies = []; SV.datasets = []; SV.runs = []; SV.folders = []; CUR_ID = null; CUR_DS = null; G = gState(); }
   else {
-    try { const [a, b, c] = await Promise.all([Store.listStrategies(), Store.listDatasets(), Store.listRuns()]); SV.strategies = a || []; SV.datasets = b || []; SV.runs = c || []; }
+    // Folders need the latest setup.sql; until it has been run the home page simply works without them.
+    const fl = Store.listFolders().then(r => { FOLDERS_OK = true; return r || []; }, () => { FOLDERS_OK = false; return []; });
+    try { const [a, b, c, d] = await Promise.all([Store.listStrategies(), Store.listDatasets(), Store.listRuns(), fl]); SV.strategies = a || []; SV.datasets = b || []; SV.runs = c || []; SV.folders = d; }
     catch (err) { toast('Could not load your saved items: ' + err.message); }
   }
-  renderBuilder(); renderDataSel(); if (LAST) renderResults(LAST);
+  renderBuilder(); renderDataSel(); renderHome(); if (LAST) renderResults(LAST);
 }
 function onAuth(event, user) {
   const changed = (user && user.id) !== (USER && USER.id);
@@ -637,16 +641,339 @@ function drawPrice(r) {
   });
 }
 
+/* ---------- home: strategies and CSV uploads, sorted into folders ---------- */
+// Signed in, folders live in the `folders` table and each strategy / CSV row has a folder_id.
+// As a guest, folders and where strategies sit are kept in this browser; CSVs last for the visit.
+const SECS = { strategies: { title: 'Strategies', one: 'strategy', many: 'strategies' }, datasets: { title: 'CSV uploads', one: 'file', many: 'files' } };
+const svgI = (d, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const FOLDER_D = '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>';
+const I = {
+  folder: svgI(FOLDER_D), addf: svgI(FOLDER_D + '<path d="M12 11v5M9.5 13.5h5"/>'),
+  file: svgI('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
+  strat: svgI('<path d="M4 19h16"/><path d="M5 15l4-5 4 3 6-7"/>'),
+  chev: svgI('<path d="M6 9l6 6 6-6"/>', 16), pen: svgI('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
+  move: svgI('<path d="M5 12h14M13 6l6 6-6 6"/>'), trash: svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'),
+  top: svgI('<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>')
+};
+SV.folders = [];
+let FOLDERS_OK = true;                 // false when signed in but setup.sql has not added the folders table yet
+const GUEST_FILES = [], GFILE_PLACE = {};
+let gfN = 0, EDITING = null, VIEW = document.documentElement.classList.contains('view-work') ? 'work' : 'home';
+const GKEY = 'bt.folders', SHUT_KEY = 'bt.shut';
+function gState() { try { const g = JSON.parse(localStorage.getItem(GKEY) || 'null'); if (g && Array.isArray(g.folders)) return { folders: g.folders, place: g.place || {} }; } catch (e) {} return { folders: [], place: {} }; }
+function gSave() { try { localStorage.setItem(GKEY, JSON.stringify(G)); } catch (e) { toast('This browser blocked saving folders.'); } }
+let G = gState();
+let SHUT = new Set(); try { SHUT = new Set(JSON.parse(localStorage.getItem(SHUT_KEY) || '[]')); } catch (e) {}
+const saveShut = () => { try { localStorage.setItem(SHUT_KEY, JSON.stringify([...SHUT])); } catch (e) {} };
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+const shortDate = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const dsMeta = r => [r.symbol, r.bar_seconds && tfLabel(r.bar_seconds), r.bar_count && r.bar_count.toLocaleString() + ' bars'].filter(Boolean).join(' · ');
+
+function allFolders() { return USER ? SV.folders : G.folders; }
+function folders(sec) { return allFolders().filter(f => f.section === sec); }
+function folderById(id) { return id ? allFolders().find(f => f.id === id) || null : null; }
+function items(sec) {
+  if (sec === 'strategies') {
+    if (USER) return SV.strategies.map(r => ({ id: r.id, name: r.name, folder: r.folder_id || null, meta: 'Edited ' + shortDate(r.updated_at), cur: r.id === CUR_ID }));
+    return Object.keys(savedList()).map(k => ({ id: k, name: k, folder: G.place['s:' + k] || null, meta: 'In this browser' }));
+  }
+  if (USER) return SV.datasets.map(r => ({ id: r.id, name: r.name, folder: r.folder_id || null, meta: dsMeta(r), cur: !!(CUR_DS && CUR_DS.id === r.id) }));
+  return GUEST_FILES.map(f => ({ id: f.id, name: f.name, folder: GFILE_PLACE[f.id] || null, meta: dsMeta(f.meta) + ' · this visit only', cur: RAW === f.data }));
+}
+// true when folder `fid` is `anc` or sits somewhere inside it
+function isInside(fid, anc) { let p = fid, n = 0; while (p && n++ < 64) { if (p === anc) return true; const f = folderById(p); p = f ? f.parent_id : null; } return false; }
+
+const ib = (act, label, icon) => `<button class="ib" type="button" data-act="${act}" aria-label="${esc(label)}" title="${esc(label)}">${icon}</button>`;
+function tree(sec, parent, fs, its) {
+  const known = new Set(fs.map(f => f.id)), at = id => known.has(id) ? id : null;
+  return fs.filter(f => at(f.parent_id) === parent).sort(byName).map(f => folderNode(sec, f, fs, its)).join('') +
+         its.filter(i => at(i.folder) === parent).sort(byName).map(i => itemRow(sec, i)).join('');
+}
+function countIn(id, fs, its, n = 0) { if (n > 64) return 0; return its.filter(i => i.folder === id).length + fs.filter(f => f.parent_id === id).reduce((s, f) => s + countIn(f.id, fs, its, n + 1), 0); }
+function folderNode(sec, f, fs, its) {
+  const shut = SHUT.has(f.id), n = countIn(f.id, fs, its), S = SECS[sec];
+  return `<li class="node${shut ? ' shut' : ''}" role="treeitem" aria-expanded="${!shut}">
+    <div class="row folder" draggable="true" data-kind="folder" data-id="${esc(f.id)}" data-sec="${sec}">
+      <button class="tw" type="button" data-act="toggle" aria-label="${shut ? 'Open' : 'Close'} ${esc(f.name)}">${I.chev}</button><span class="ic">${I.folder}</span>
+      ${EDITING === f.id ? `<input class="ren" type="text" value="${esc(f.name)}" maxlength="80" aria-label="Folder name">` : `<button class="nm" type="button" data-act="toggle">${esc(f.name)}</button>`}
+      <span class="meta">${n ? plural(n, S.one, S.many) : 'Empty'}</span>
+      <span class="acts">${ib('sub', 'New folder inside', I.addf)}${ib('rename', 'Rename', I.pen)}${ib('move', 'Move to…', I.move)}${ib('del', 'Delete folder', I.trash)}</span>
+    </div>
+    <ul role="group">${tree(sec, f.id, fs, its) || `<li class="empty-note">Empty. Drag ${S.many} or folders here.</li>`}</ul></li>`;
+}
+function itemRow(sec, it) {
+  return `<li role="treeitem"><div class="row item${it.cur ? ' cur' : ''}"${it.fixed ? '' : ' draggable="true"'} data-kind="item" data-id="${esc(it.id)}" data-sec="${sec}" data-folder="${esc(it.folder || '')}">
+    <span class="tw none"></span><span class="ic">${sec === 'strategies' ? I.strat : I.file}</span>
+    <button class="nm" type="button" data-act="open" title="Open ${esc(it.name)}">${esc(it.name)}</button><span class="meta">${esc(it.meta)}</span>
+    <span class="acts">${it.fixed ? '' : ib('move', 'Move to…', I.move) + ib('del', 'Delete', I.trash)}</span></div></li>`;
+}
+function secHTML(sec) {
+  const S = SECS[sec], its = items(sec), fs = folders(sec), canFold = !USER || FOLDERS_OK;
+  const tools = (canFold ? `<button class="btn small" type="button" data-act="newfolder" data-sec="${sec}">New folder</button>` : '') +
+    (sec === 'strategies' ? '<button class="btn small primary" type="button" data-act="newstrat">New strategy</button>' : '<button class="btn small primary" type="button" data-act="upload">Upload CSV</button>');
+  const note = USER && !FOLDERS_OK ? '<p class="box-note">Folders switch on once the database has been updated with the latest setup.sql.</p>' : '';
+  const sample = sec === 'datasets' ? itemRow(sec, { id: 'sample', name: 'Sample: simulated EURUSD, 15m', meta: 'Built in · not real prices', cur: FILE === SAMPLE_NAME, fixed: true }) : '';
+  const empty = its.length || fs.length ? '' : `<li class="empty-note">${sec === 'strategies'
+    ? 'No saved strategies yet. Build one in the backtester and press Save' + (USER ? '.' : ' to keep it in this browser.')
+    : 'No CSVs yet. Upload one, or drop a file anywhere on this page.'}</li>`;
+  return `<section class="box" id="sec-${sec}" data-sec="${sec}" aria-labelledby="h-${sec}"><div class="box-head"><h2 id="h-${sec}">${S.title}</h2><span class="count">${plural(its.length, S.one, S.many)}</span><div class="tools">${tools}</div></div>${note}
+    <ul class="tree" role="tree" aria-labelledby="h-${sec}">${sample}${tree(sec, null, fs, its)}${empty}</ul></section>`;
+}
+function renderHome() {
+  const h = $('#home'); if (!h || VIEW !== 'home') return;
+  const lead = USER ? 'Your strategies and price files, saved to your account. Make folders and drag things into them to keep it all tidy.'
+    : 'You are using Caffeine without an account, so strategies and folders stay in this browser and CSVs last until you close the tab.' + (Store.available() ? ' <button class="btn link" type="button" data-signin style="min-height:0">Sign in</button> to keep everything.' : '');
+  h.innerHTML = `<div class="home-head"><div><h2 class="hello" id="homeTitle">${USER ? 'Welcome back' : 'Your workspace'}</h2><p>${lead}</p></div>
+    <div class="acts"><button class="btn link" type="button" id="tourBtn">Take the tour</button><button class="btn primary" type="button" id="openWork">${STRAT && STRAT.name ? 'Continue “' + esc(STRAT.name) + '”' : 'Open the backtester'}</button></div></div>
+    <div class="cols">${secHTML('strategies')}${secHTML('datasets')}</div>`;
+  const r = h.querySelector('input.ren'); if (r) { r.focus(); r.select(); }
+}
+
+function showView(v, push = true) {
+  VIEW = v; const de = document.documentElement;
+  de.classList.toggle('view-home', v === 'home'); de.classList.toggle('view-work', v === 'work');
+  if (push && (location.hash === '#backtest') !== (v === 'work')) history.pushState(null, '', v === 'work' ? '#backtest' : location.pathname + location.search);
+  document.title = v === 'home' ? 'Caffeine · Home' : 'Caffeine · Backtester';
+  if (v === 'home') renderHome();
+  scrollTo(0, 0);
+}
+addEventListener('popstate', () => showView(location.hash === '#backtest' ? 'work' : 'home', false));
+$('#homeLink').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); showView('home'); });
+
+async function newFolder(sec, parent) {
+  const taken = new Set(folders(sec).filter(f => (f.parent_id || null) === parent).map(f => f.name));
+  let name = 'New folder', n = 2; while (taken.has(name)) name = 'New folder ' + n++;
+  if (parent) { SHUT.delete(parent); saveShut(); }
+  let f;
+  if (USER) { try { f = await Store.createFolder(sec, name, parent); } catch (err) { return toast('Could not make a folder: ' + err.message); } SV.folders.push(f); }
+  else { f = { id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), section: sec, name, parent_id: parent }; G.folders.push(f); gSave(); }
+  EDITING = f.id; renderHome();
+}
+function commitRename(input, keep) {
+  if (!EDITING) return;
+  const f = folderById(EDITING), name = input.value.trim().slice(0, 80); EDITING = null;
+  if (!f || !keep || !name || name === f.name) return renderHome();
+  const old = f.name; f.name = name; renderHome();
+  if (USER) Store.updateFolder(f.id, { name }).catch(err => { f.name = old; renderHome(); toast('Could not rename: ' + err.message); });
+  else gSave();
+}
+function moveTo(kind, sec, id, to) {
+  to = to || null;
+  const where = to ? '“' + folderById(to).name + '”' : 'the top level';
+  if (kind === 'folder') {
+    const f = folderById(id); if (!f || (f.parent_id || null) === to) return;
+    if (to && isInside(to, id)) return toast('A folder cannot go inside itself.');
+    const old = f.parent_id; f.parent_id = to; if (to) { SHUT.delete(to); saveShut(); } renderHome(); toast('Moved “' + f.name + '” to ' + where + '.');
+    if (USER) Store.updateFolder(id, { parent_id: to }).catch(err => { f.parent_id = old; renderHome(); toast('Could not move: ' + err.message); });
+    else gSave();
+    return;
+  }
+  const it = items(sec).find(i => i.id === id); if (!it || (folderById(it.folder) ? it.folder : null) === to) return;
+  if (to) { SHUT.delete(to); saveShut(); }
+  if (USER) {
+    const row = (sec === 'strategies' ? SV.strategies : SV.datasets).find(r => r.id === id), old = row.folder_id;
+    row.folder_id = to;
+    Store.moveItem(sec, id, to).catch(err => { row.folder_id = old; renderHome(); toast('Could not move: ' + err.message); });
+  } else {
+    const pl = sec === 'strategies' ? G.place : GFILE_PLACE, k = sec === 'strategies' ? 's:' + id : id;
+    if (to) pl[k] = to; else delete pl[k];
+    if (sec === 'strategies') gSave();
+  }
+  renderHome(); toast('Moved “' + it.name + '” to ' + where + '.');
+}
+async function deleteFolder(sec, id) {
+  const f = folderById(id); if (!f) return; const up = f.parent_id || null;
+  if (USER) {
+    try { await Store.deleteFolder(id, sec, up); } catch (err) { return toast('Could not delete the folder: ' + err.message); }
+    (sec === 'strategies' ? SV.strategies : SV.datasets).forEach(r => { if (r.folder_id === id) r.folder_id = up; });
+  } else {
+    const pl = sec === 'strategies' ? G.place : GFILE_PLACE;
+    for (const k in pl) if (pl[k] === id) { if (up) pl[k] = up; else delete pl[k]; }
+  }
+  allFolders().forEach(x => { if (x.parent_id === id) x.parent_id = up; });
+  if (USER) SV.folders = SV.folders.filter(x => x.id !== id); else { G.folders = G.folders.filter(x => x.id !== id); gSave(); }
+  SHUT.delete(id); saveShut(); renderHome(); toast('Deleted the folder “' + f.name + '”. Anything inside moved up a level.');
+}
+function deleteItem(sec, id) {
+  if (sec === 'strategies' && USER) return Store.deleteStrategy(id).then(() => { const nm = (SV.strategies.find(r => r.id === id) || {}).name; SV.strategies = SV.strategies.filter(r => r.id !== id); if (CUR_ID === id) CUR_ID = null; renderBuilder(); renderHome(); toast('Deleted “' + nm + '”.'); }, err => toast('Could not delete: ' + err.message));
+  if (sec === 'strategies') { const all = savedList(); delete all[id]; try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (e) {} delete G.place['s:' + id]; gSave(); renderBuilder(); renderHome(); return toast('Deleted “' + id + '”.'); }
+  if (USER) { const row = SV.datasets.find(r => r.id === id); if (!row) return;
+    return Store.deleteDataset(row).then(() => { SV.datasets = SV.datasets.filter(r => r.id !== id); if (CUR_DS && CUR_DS.id === id) { CUR_DS = null; FILE = row.name + ' (deleted from account)'; updateChip(LAST); } renderDataSel(); renderHome(); toast('Deleted ' + row.name + ' from your account.'); }, err => toast('Could not delete: ' + err.message)); }
+  const i = GUEST_FILES.findIndex(f => f.id === id); if (i >= 0) { const [f] = GUEST_FILES.splice(i, 1); delete GFILE_PLACE[id]; renderHome(); toast('Removed ' + f.name + '.'); }
+}
+function openStrategy(spec, name, id) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work'); }
+function openItem(sec, id) {
+  if (sec === 'strategies') {
+    if (USER) { const r = SV.strategies.find(x => x.id === id); if (r) openStrategy(r.spec, r.name, r.id); }
+    else { const s = savedList()[id]; if (s) openStrategy(s, null, null); }
+    return;
+  }
+  if (id === 'sample') { if (FILE === SAMPLE_NAME) return showView('work'); return fetch(SAMPLE_FILE).then(r => r.text()).then(t => { useData(BT.parseCSV(t, SAMPLE_FILE), SAMPLE_NAME, null); showView('work'); }).catch(() => toast('Could not load the sample.')); }
+  if (USER) { const row = SV.datasets.find(r => r.id === id); if (!row) return; if (CUR_DS && CUR_DS.id === id) return showView('work');
+    toast('Opening ' + row.name + '…');
+    return Store.downloadDataset(row).then(t => { useData(BT.parseCSV(t, row.name), row.name, row); showView('work'); }, err => toast('Could not open that file: ' + err.message)); }
+  const f = GUEST_FILES.find(x => x.id === id); if (f) { useData(f.data, f.name, null); showView('work'); }
+}
+function addGuestFile(name, d) { GUEST_FILES.unshift({ id: 'g' + (++gfN), name, data: d, meta: { symbol: d.symbol, bar_seconds: d.barSec, bar_count: d.t.length } }); }
+
+const homeEl = $('#home');
+homeEl.addEventListener('click', e => {
+  const b = e.target.closest('button'), row = e.target.closest('.row');
+  if (b && b.dataset.signin != null) return openAuth('in');
+  if (b && b.id === 'tourBtn') return tourStart();
+  if (b && b.id === 'openWork') return showView('work');
+  if (row && row.querySelector('input.ren')) return;
+  const act = b ? b.dataset.act : row ? (row.dataset.kind === 'folder' ? 'toggle' : 'open') : null; if (!act) return;
+  if (act === 'newstrat') { STRAT = fromPreset('blank'); CUR_ID = null; focusTrade = -1; renderBuilder(); scheduleRun(); return showView('work'); }
+  if (act === 'upload') return $('#file').click();
+  if (act === 'newfolder') return newFolder(b.dataset.sec, null);
+  if (!row) return;
+  const { kind, id, sec } = row.dataset;
+  if (act === 'toggle') { const li = row.parentElement, shut = !li.classList.contains('shut'); li.classList.toggle('shut', shut); li.setAttribute('aria-expanded', !shut); shut ? SHUT.add(id) : SHUT.delete(id); saveShut(); const tw = row.querySelector('.tw'); tw.setAttribute('aria-label', (shut ? 'Open ' : 'Close ') + row.querySelector('.nm').textContent); }
+  else if (act === 'open') openItem(sec, id);
+  else if (act === 'sub') newFolder(sec, id);
+  else if (act === 'rename') { EDITING = id; renderHome(); }
+  else if (act === 'move') openMove(kind, sec, id);
+  else if (act === 'del') kind === 'folder' ? deleteFolder(sec, id) : confirmClick(b, () => deleteItem(sec, id));
+});
+homeEl.addEventListener('keydown', e => { if (e.target.classList.contains('ren')) { if (e.key === 'Enter') { e.preventDefault(); commitRename(e.target, true); } else if (e.key === 'Escape') commitRename(e.target, false); } });
+homeEl.addEventListener('focusout', e => { if (e.target.classList && e.target.classList.contains('ren')) commitRename(e.target, true); });
+
+// Drag a row onto a folder to move it in, or onto empty space in the section to move it to the top level.
+let DRAG = null, openT = 0;
+const clearOver = () => homeEl.querySelectorAll('.over').forEach(x => x.classList.remove('over'));
+function dropTarget(e) {
+  const box = e.target.closest && e.target.closest('.box'); if (!DRAG || !box || box.dataset.sec !== DRAG.sec) return null;
+  const row = e.target.closest('.row'); let to = null, el = box;
+  if (row && row.dataset.kind === 'folder') { to = row.dataset.id; el = row; }
+  else if (row && row.dataset.folder) { to = row.dataset.folder; el = box.querySelector(`.row.folder[data-id="${CSS.escape(to)}"]`) || box; }
+  else if (!row) { const ul = e.target.closest('.node > ul'); if (ul) { el = ul.parentElement.querySelector(':scope > .row'); to = el.dataset.id; } }
+  if (DRAG.kind === 'folder' && to && isInside(to, DRAG.id)) return { bad: true };
+  return { to, el };
+}
+homeEl.addEventListener('dragstart', e => {
+  const row = e.target.closest && e.target.closest('.row[draggable]'); if (!row || EDITING) return;
+  DRAG = { kind: row.dataset.kind, id: row.dataset.id, sec: row.dataset.sec, el: row };
+  e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', row.querySelector('.nm').textContent); } catch (err) {}
+  requestAnimationFrame(() => row.classList.add('dragging'));
+});
+homeEl.addEventListener('dragend', () => { if (DRAG) DRAG.el.classList.remove('dragging'); DRAG = null; clearTimeout(openT); clearOver(); });
+homeEl.addEventListener('dragover', e => {
+  if (!DRAG) return; const t = dropTarget(e);
+  if (!t || t.bad) { e.dataTransfer.dropEffect = 'none'; clearOver(); return; }
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  if (!t.el.classList.contains('over')) {
+    clearOver(); t.el.classList.add('over'); clearTimeout(openT);
+    const li = t.el.parentElement; if (t.el.classList.contains('folder') && li.classList.contains('shut')) openT = setTimeout(() => { li.classList.remove('shut'); li.setAttribute('aria-expanded', true); SHUT.delete(t.to); saveShut(); }, 650);
+  }
+});
+homeEl.addEventListener('dragleave', e => { if (DRAG && !homeEl.contains(e.relatedTarget)) clearOver(); });
+homeEl.addEventListener('drop', e => {
+  if (!DRAG) return; e.preventDefault(); e.stopPropagation();
+  const t = dropTarget(e), d = DRAG; clearOver(); if (t && !t.bad) moveTo(d.kind, d.sec, d.id, t.to);
+});
+
+// "Move to…" pop-up: the same moves without dragging, for phones and keyboards.
+let MOVING = null;
+function openMove(kind, sec, id) {
+  const fs = folders(sec), known = new Set(fs.map(f => f.id));
+  const self = kind === 'folder' ? folderById(id) : items(sec).find(i => i.id === id); if (!self) return;
+  const here = known.has(kind === 'folder' ? self.parent_id : self.folder) ? (kind === 'folder' ? self.parent_id : self.folder) : null;
+  MOVING = { kind, sec, id };
+  $('#moveTitle').textContent = 'Move “' + self.name + '”';
+  $('#moveLead').textContent = fs.length ? 'Choose where it should go.' : 'There are no folders here yet. Use New folder to make one.';
+  const tag = on => on ? ' <span class="chip">· here now</span>' : '';
+  const rows = [`<li><button type="button" data-to=""${here === null ? ' disabled' : ''}><span class="ic">${I.top}</span>Top level${tag(here === null)}</button></li>`];
+  const walk = (parent, depth) => fs.filter(f => (known.has(f.parent_id) ? f.parent_id : null) === parent).sort(byName).forEach(f => {
+    const bad = kind === 'folder' && isInside(f.id, id);
+    rows.push(`<li><button type="button" data-to="${esc(f.id)}" style="padding-left:${12 + depth * 20}px"${bad || f.id === here ? ' disabled' : ''}><span class="ic">${I.folder}</span>${esc(f.name)}${tag(f.id === here)}</button></li>`);
+    if (!bad) walk(f.id, depth + 1);
+  });
+  walk(null, 1);
+  $('#moveList').innerHTML = rows.join('');
+  $('#moveDlg').showModal();
+}
+$('#moveList').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (!b || !MOVING) return; $('#moveDlg').close(); moveTo(MOVING.kind, MOVING.sec, MOVING.id, b.dataset.to || null); });
+$('#moveDlg [data-close]').addEventListener('click', () => $('#moveDlg').close());
+$('#moveDlg').addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
+
+/* ---------- first-visit tour ---------- */
+const TOUR_KEY = 'caffeine.tour.done';
+const TOUR = [
+  { view: 'home', t: 'Welcome to Caffeine', b: 'This is your home page, the first thing you see after signing in. Here is a quick look around. It takes under a minute.' },
+  { view: 'home', el: '#sec-strategies', t: 'Your strategies', b: 'Everything you save from the backtester lands here. Make folders, then drag strategies into them. Folders can go inside other folders too.' },
+  { view: 'home', el: '#sec-datasets', t: 'Your price data', b: 'Upload CSVs exported from TradingView, MetaTrader or your broker, and sort them into folders the same way. A simulated sample is always here to practise on.' },
+  { view: 'home', el: '#openWork', t: 'Open the backtester', b: 'Pick up where you left off, or click any strategy or file above to open it.' },
+  { view: 'work', el: '#builder', t: 'Build the rules', b: 'Set the session, entry conditions, stops, targets and position size. Every change re-runs the test straight away.' },
+  { view: 'work', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
+  { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }
+];
+let TI = -1, tourT = 0;
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function tourSeen() { try { if (localStorage.getItem(TOUR_KEY)) return true; } catch (e) {} return !!(USER && USER.user_metadata && USER.user_metadata.tour_done); }
+function tourStart() { TI = 0; $('#tour').hidden = false; tourShow(); }
+function tourEnd() {
+  if (TI < 0) return; TI = -1; $('#tour').hidden = true;
+  try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {}
+  Store.markTourSeen();
+  if (VIEW !== 'home') showView('home');
+  const tb = $('#tourBtn'); if (tb) tb.focus();
+}
+function tourShow() {
+  const s = TOUR[TI]; if (VIEW !== s.view) showView(s.view);
+  $('#tourStep').textContent = (TI + 1) + ' of ' + TOUR.length; $('#tourTitle').textContent = s.t; $('#tourBody').textContent = s.b;
+  $('#tourBack').style.visibility = TI ? '' : 'hidden'; $('#tourNext').textContent = TI === TOUR.length - 1 ? 'Done' : 'Next';
+  const el = s.el && document.querySelector(s.el);
+  if (el) { const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({ block: r.height > innerHeight * .8 ? 'start' : 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }); }
+  tourPlace(); clearTimeout(tourT); tourT = setTimeout(tourPlace, reduceMotion() ? 0 : 450);
+  $('#tourNext').focus({ preventScroll: true });
+}
+function tourPlace() {
+  if (TI < 0) return;
+  const s = TOUR[TI], el = s.el && document.querySelector(s.el), hole = $('#tourHole'), card = $('#tourCard');
+  const vw = document.documentElement.clientWidth, vh = innerHeight, cw = card.offsetWidth, ch = card.offsetHeight, m = 16, pad = 8;
+  if (!el) { hole.classList.add('none'); card.style.left = (vw - cw) / 2 + 'px'; card.style.top = Math.max(m, (vh - ch) / 2) + 'px'; return; }
+  hole.classList.remove('none');
+  const r = el.getBoundingClientRect(), L = Math.max(r.left - pad, 4), T = Math.max(r.top - pad, 4), R = Math.min(r.right + pad, vw - 4), B = Math.min(r.bottom + pad, vh - 4);
+  Object.assign(hole.style, { left: L + 'px', top: T + 'px', width: Math.max(0, R - L) + 'px', height: Math.max(0, B - T) + 'px' });
+  const clampY = y => Math.min(Math.max(m, y), vh - ch - m), clampX = x => Math.min(Math.max(m, x), vw - cw - m);
+  let top, left;
+  if (vh - B >= ch + m + 12) top = B + 12;
+  else if (T >= ch + m + 12) top = T - ch - 12;
+  else if (vw - R >= cw + 2 * m) { left = R + 16; top = clampY(T); }
+  else if (L >= cw + 2 * m) { left = L - cw - 16; top = clampY(T); }
+  else top = vh - ch - m;
+  card.style.left = (left == null ? clampX(L) : left) + 'px'; card.style.top = top + 'px';
+}
+$('#tourNext').addEventListener('click', () => { if (TI >= TOUR.length - 1) return tourEnd(); TI++; tourShow(); });
+$('#tourBack').addEventListener('click', () => { if (TI > 0) { TI--; tourShow(); } });
+$('#tourSkip').addEventListener('click', tourEnd);
+addEventListener('resize', tourPlace); addEventListener('scroll', tourPlace, { passive: true });
+document.addEventListener('keydown', e => {
+  if (TI < 0) return;
+  if (e.key === 'Escape') { e.preventDefault(); tourEnd(); }
+  else if (e.key === 'ArrowRight') $('#tourNext').click();
+  else if (e.key === 'ArrowLeft') $('#tourBack').click();
+  else if (e.key === 'Tab') { // keep focus inside the tour card
+    const bs = [...$('#tourCard').querySelectorAll('button')].filter(b => b.style.visibility !== 'hidden'), i = bs.indexOf(document.activeElement);
+    e.preventDefault(); bs[(i + (e.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
+  }
+});
+
 /* ---------- start ---------- */
 function start(text, name) {
   RAW = BT.parseCSV(text, SAMPLE_FILE); FILE = name;
   let saved = null; try { saved = JSON.parse(localStorage.getItem('bt.current') || 'null'); } catch (e) {}
   STRAT = saved ? BT.normalize(saved) : fromPreset('nyo');
   if (!STRAT.symbol) STRAT.symbol = RAW.symbol || 'EURUSD';
-  setupDataBar(); renderBuilder(); renderDataSel(); runNow();
+  setupDataBar(); renderBuilder(); renderDataSel(); runNow(); renderHome();
 }
 renderAccount();
-if (Store.available()) Store.init(onAuth).then(u => { if (u && (!USER || USER.id !== u.id)) onAuth('INITIAL', u); }).catch(err => toast('Accounts are unavailable right now: ' + err.message));
+showView(VIEW, false);
+const authReady = Store.available() ? Store.init(onAuth).then(u => { if (u && (!USER || USER.id !== u.id)) onAuth('INITIAL', u); }).catch(err => toast('Accounts are unavailable right now: ' + err.message)) : Promise.resolve();
+// First visit: show the tour once the arrival fade has finished.
+authReady.then(() => setTimeout(() => { if (TI < 0 && !tourSeen()) tourStart(); }, document.documentElement.classList.contains('arrive') ? 1000 : 400));
 fetch(SAMPLE_FILE).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
   .then(t => start(t, SAMPLE_NAME))
   .catch(() => { STRAT = fromPreset('nyo'); renderBuilder(); $('#dataChip').textContent = 'Upload a CSV to begin'; $('#results').innerHTML = '<h2>Upload price data</h2><p class="empty">Drop a CSV with time, open, high, low and close columns anywhere on this page, or use Upload CSV. TradingView, MetaTrader and most broker exports work.</p>'; });

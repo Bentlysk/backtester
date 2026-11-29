@@ -167,6 +167,74 @@ dialog #authGo{margin-top:4px}
 .dlg-links .btn.link{color:var(--mute);min-height:0}
 .dlg-links .btn.link:hover{color:var(--ink)}
 .runs td.n,.runs th.n{text-align:right}
+/* ---------- views: home (folders) and the backtester itself ---------- */
+.crumb{display:none;color:var(--mute);font-weight:400;margin-left:10px}
+.crumb::before{content:"/";margin-right:10px;color:var(--line)}
+.view-work .crumb{display:inline}
+.view-home #work,.view-home .top .data{display:none}
+.view-work #home{display:none}
+.home{padding:clamp(24px,4vw,48px) clamp(18px,3vw,32px) 56px;max-width:1240px;margin:0 auto}
+.home-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px 24px;margin-bottom:28px}
+.home-head .hello{font-size:clamp(24px,3vw,32px);font-weight:500;letter-spacing:-.02em;line-height:1.15}
+.home-head p{margin:6px 0 0;color:var(--mute);max-width:62ch}
+.home-head .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;margin-left:auto}
+.home-head .acts .primary{order:2}
+@media(max-width:600px){.home-head .acts .primary{order:-1}}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.box{border:1px solid var(--line);border-radius:14px;background:var(--bg);display:flex;flex-direction:column;min-height:320px;transition:border-color .15s,box-shadow .15s}
+.box-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:16px 16px 12px 20px;border-bottom:1px solid var(--line)}
+.box-head h2{font-size:17px}
+.box-head .count{color:var(--mute);font-size:13px}
+.box-head .tools{display:flex;gap:8px;margin-left:auto}
+.box-note{font-size:13px;color:var(--mute);padding:10px 20px 0;margin:0}
+.tree{list-style:none;margin:0;padding:8px 8px 12px;flex:1}
+.tree ul{list-style:none;margin:0;padding:0 0 0 22px;position:relative}
+.tree ul::before{content:"";position:absolute;left:15px;top:0;bottom:6px;border-left:1px solid var(--line)}
+.box.over{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink) inset}
+.row{position:relative;display:flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;border-radius:10px;cursor:pointer;user-select:none;-webkit-user-select:none;transition:background-color .12s,box-shadow .12s}
+.row:hover{background:var(--panel)}
+.row.over{background:var(--panel);box-shadow:0 0 0 1px var(--ink) inset}
+.row.dragging{opacity:.4}
+.row.cur .nm{font-weight:500}
+.row .tw{flex:none;width:24px;height:24px;display:grid;place-items:center;border:0;background:none;padding:0;color:var(--mute);border-radius:6px}
+.row .tw svg{transition:transform .15s}
+.node.shut>.row .tw svg{transform:rotate(-90deg)}
+.node.shut>ul{display:none}
+.row .tw.none{visibility:hidden}
+.row .ic{flex:none;width:18px;height:18px;color:var(--mute)}
+.row.folder .ic{color:var(--ink)}
+.row .nm{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;text-align:left;min-height:32px}
+.row .meta{flex:0 1 auto;margin-left:auto;padding-right:4px;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%;font-variant-numeric:tabular-nums}
+.row .acts{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:flex;gap:2px;padding-left:10px;background:var(--panel);box-shadow:-14px 0 12px var(--panel);border-radius:8px;opacity:0;pointer-events:none;transition:opacity .12s}
+.row .acts:empty{display:none}
+.row:hover .acts,.row:has(:focus-visible) .acts{opacity:1;pointer-events:auto}
+@media(hover:none){.row .acts{position:static;transform:none;opacity:1;pointer-events:auto;background:none;box-shadow:none;padding:0;margin-left:auto}.row .meta{display:none}}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:var(--mute);border-radius:8px;padding:0}
+.ib:hover{color:var(--ink);background:var(--bg)}
+.ib[data-armed]{width:auto;padding:0 10px;font-size:12px;color:var(--down);white-space:nowrap}
+.ib svg,.ic svg,.tw svg{display:block}
+.row input.ren{min-height:32px;padding:4px 8px;font-size:15px;flex:1}
+.tree .empty-note{font-size:13px;color:var(--mute);padding:6px 10px 6px 36px;min-height:32px}
+.tree>.empty-note{padding:24px 12px;text-align:center}
+.dest{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-height:50vh;overflow:auto}
+.dest button{width:100%;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:0;background:none;border-radius:10px;text-align:left}
+.dest button:hover{background:var(--panel)}
+.dest button:disabled{opacity:.4;cursor:default;background:none}
+.dest .ic{width:18px;height:18px;color:var(--mute);flex:none}
+
+/* first-visit tour */
+.tour{position:fixed;inset:0;z-index:30}
+.tour[hidden]{display:none}
+.tour-hole{position:fixed;border-radius:14px;box-shadow:0 0 0 200vmax rgba(0,0,0,.45);transition:all .3s cubic-bezier(.3,.7,.2,1);pointer-events:none}
+.tour-hole.none{left:50%!important;top:45%!important;width:0!important;height:0!important}
+.tour-card{position:fixed;width:min(360px,calc(100vw - 32px));padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 12px 40px rgba(0,0,0,.18);transition:top .3s cubic-bezier(.3,.7,.2,1),left .3s cubic-bezier(.3,.7,.2,1)}
+.tour-card h2{font-size:17px;margin-bottom:6px}
+.tour-card p{margin:0;font-size:14px;color:var(--ink)}
+.tour-card .tour-step{font-size:12px;color:var(--mute);margin-bottom:8px;font-variant-numeric:tabular-nums}
+.tour-nav{display:flex;align-items:center;gap:8px;margin-top:18px}
+.tour-nav .btn.link{color:var(--mute);font-size:13px}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}.box{min-height:0}}
+@media(max-width:600px){.home-head .acts{margin-left:0}.box-head{padding:14px 12px 10px 16px}.tree{padding:6px 4px 10px}.tree ul{padding-left:16px}.tree ul::before{left:12px}}
 @media(max-width:900px){
   .grid{grid-template-columns:minmax(0,1fr)}
   .builder{position:static;max-height:none;border-right:0;border-top:1px solid var(--line);order:2}
@@ -184,12 +252,12 @@ dialog #authGo{margin-top:4px}
 @keyframes leave{from{opacity:0}}
 .arrive #curtain{animation-duration:.4s!important}}
 </style>
-<script>try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
+<script>document.documentElement.classList.add(location.hash==='#backtest'?'view-work':'view-home');try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
 </head>
 <body>
 <div id="curtain" aria-hidden="true"></div>
 <header class="top">
-  <h1><a href="/" title="Caffeine home">Caffeine</a><span data-caffeine-mol></span></h1>
+  <h1><a href="./" id="homeLink" title="Your home">Caffeine</a><span class="crumb" id="crumb" aria-hidden="true">Backtester</span></h1>
   <div class="data">
     <span class="chip" id="dataChip">Loading sample data…</span>
     <label class="chip">From <input type="date" id="from" style="width:auto;min-height:36px"></label>
@@ -203,14 +271,16 @@ dialog #authGo{margin-top:4px}
   <div class="acct" id="acct"></div>
 </header>
 
-<main class="grid">
+<main class="home" id="home" aria-labelledby="homeTitle"></main>
+
+<main class="grid" id="work">
   <aside class="builder" id="builder" aria-label="Strategy rules"></aside>
   <section class="results" id="results" aria-live="polite"></section>
 </main>
 
 <footer class="sitefoot">
   <span>Hypothetical results for research only, not financial advice.</span>
-  <nav aria-label="Legal"><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="mailto:brwboyd@outlook.com">Contact</a></nav>
+  <nav aria-label="Legal"><a href="/">About</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="mailto:brwboyd@outlook.com">Contact</a></nav>
 </footer>
 
 <div class="drop" id="drop">Drop a CSV to load it</div>
@@ -232,11 +302,29 @@ dialog #authGo{margin-top:4px}
  <p class="dlg-msg" id="authMsg" role="alert"></p>
 </dialog>
 
+<dialog id="moveDlg" aria-labelledby="moveTitle">
+ <div class="card">
+  <button class="btn x" type="button" data-close aria-label="Close">×</button>
+  <h2 id="moveTitle">Move to…</h2>
+  <p class="hint" id="moveLead" style="margin:8px 0 14px"></p>
+  <ul class="dest" id="moveList"></ul>
+ </div>
+</dialog>
+
+<div class="tour" id="tour" hidden>
+  <div class="tour-hole" id="tourHole"></div>
+  <div class="tour-card" id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourBody">
+    <p class="tour-step" id="tourStep"></p>
+    <h2 id="tourTitle"></h2>
+    <p id="tourBody"></p>
+    <div class="tour-nav"><button class="btn link" type="button" id="tourSkip">Skip tour</button><span style="flex:1"></span><button class="btn small" type="button" id="tourBack">Back</button><button class="btn small primary" type="button" id="tourNext">Next</button></div>
+  </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="store.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
-<script src="mol.js"></script>
 </body>
 </html>
