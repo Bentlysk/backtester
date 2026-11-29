@@ -170,6 +170,72 @@ dialog #authGo{margin-top:4px}
 .dlg-links .btn.link{color:var(--mute);min-height:0}
 .dlg-links .btn.link:hover{color:var(--ink)}
 .runs td.n,.runs th.n{text-align:right}
+/* ---------- the flowchart space (flow.js) ---------- */
+.flow{grid-column:1/-1;position:relative;padding:16px clamp(18px,3vw,32px) 8px;border-bottom:1px solid var(--line)}
+.flow-head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.flow-tray,.flow-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.flow-lbl{font-size:13px;color:var(--mute);margin-right:2px}
+.flow-tools .zbtn{width:34px;padding:0;font-size:16px}
+.space{position:relative;height:340px;border:1.5px solid var(--ink);border-radius:clamp(28px,4vw,56px);overflow:hidden;background:var(--bg);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;outline:none}
+.space.panning{cursor:grabbing}
+.stage{position:absolute;left:0;top:0;transform-origin:0 0}
+.stage.anim,.stage.anim .brick,.stage.anim .space-top{transition:transform .25s cubic-bezier(.45,0,.25,1)}
+.wires{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.wires path.w{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round}
+.wires path.w.loose{stroke:var(--mute);stroke-dasharray:4 5}
+.wires path.w.sel{stroke:var(--accent);stroke-width:3}
+.wires path.w.temp{stroke:var(--accent);stroke-dasharray:6 5}
+.wires path.hit{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer}
+.wires .cut{pointer-events:all;cursor:pointer}
+.wires .cut circle{fill:var(--bg);stroke:var(--accent);stroke-width:1.5}
+.wires .cut path{stroke:var(--accent);stroke-width:1.8;stroke-linecap:round}
+.brick,.space-top{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:84px;max-width:240px;min-height:40px;padding:8px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:14px;line-height:1.25;text-align:center;cursor:pointer;white-space:nowrap;box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 6%,transparent);transition:border-color .15s,box-shadow .15s,opacity .15s}
+.brick .bk-t{overflow:hidden;text-overflow:ellipsis;max-width:208px}
+.brick .bk-n,.space-top .bk-n{font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}
+.brick:hover,.space-top:hover{border-color:var(--mute)}
+.brick.sel,.space-top.sel{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.brick:focus-visible,.space-top:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.brick.dragging{box-shadow:0 8px 24px color-mix(in srgb,var(--ink) 18%,transparent);z-index:2;cursor:grabbing}
+.brick.target{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+.brick.target.bad{border-color:var(--down);box-shadow:0 0 0 4px color-mix(in srgb,var(--down) 14%,transparent)}
+.brick.loose{opacity:.55;border-style:dashed}
+.brick.indicator{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));font-weight:500}
+.brick.branch,.brick.other{border-radius:999px;background:var(--bg)}
+.brick.other{color:var(--mute)}
+.brick.condition{background:var(--bg);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.brick.act-buy{background:var(--up);border-color:var(--up);color:light-dark(#fff,#0f0f10);font-weight:500}
+.brick.act-sell{background:var(--down);border-color:var(--down);color:light-dark(#fff,#0f0f10);font-weight:500}
+.brick.act-close{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:500}
+.brick.act-buy .bk-n,.brick.act-sell .bk-n{color:inherit;opacity:.8}.brick.act-close .bk-n{color:var(--bg);opacity:.75}
+.space-top{background:none;border:0;box-shadow:none;font-size:15px;font-weight:500;padding:6px 14px;min-height:34px}
+.space-top:hover{background:var(--panel)}
+.port{position:absolute;left:50%;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--bg);border:1.5px solid var(--mute)}
+.port.in{top:-6px;pointer-events:none}
+.port.out{bottom:-6px;cursor:crosshair;z-index:1}
+.port.out::before{content:'';position:absolute;inset:-12px}
+.port.out:hover{border-color:var(--accent);background:var(--accent)}
+.brick .add,.space-top .add{position:absolute;left:50%;bottom:-36px;width:24px;height:24px;margin-left:-12px;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--mute);font-size:16px;line-height:1;padding:0;opacity:0;transition:opacity .15s,border-color .15s,color .15s}
+.brick:hover .add,.brick.sel .add,.brick:focus-within .add,.space-top:hover .add,.space-top.sel .add,.space-top:focus-within .add{opacity:1}
+.brick .add:hover,.space-top .add:hover{border-color:var(--accent);color:var(--accent)}
+@media (hover:none){.brick .add,.space-top .add{opacity:1}.port.out::before{inset:-17px}}
+.flow-note{min-height:20px;font-size:13px;color:var(--mute);margin:8px 4px 6px}
+.flow-menu{position:absolute;z-index:6;display:flex;flex-direction:column;min-width:170px;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 12px 32px color-mix(in srgb,var(--ink) 14%,transparent)}
+.flow-menu p{margin:2px 8px 4px;font-size:12px;color:var(--mute)}
+.flow-menu button{text-align:left;border:0;background:none;padding:8px 10px;border-radius:8px;min-height:36px;font-size:14px}
+.flow-menu button:hover,.flow-menu button:focus-visible{background:var(--panel);outline:none}
+.flow-ed{position:absolute;z-index:5;width:min(340px,calc(100% - 16px));padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 12px 32px color-mix(in srgb,var(--ink) 14%,transparent)}
+.flow-ed .ed-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.flow-ed .hint{margin:4px 0 8px}
+.ed-row{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:8px}
+.ed-l{font-size:13px;color:var(--mute)}
+.ed-row .opnd select{flex:1 1 110px}
+@media (max-width:700px){
+  .flow{padding:12px 16px 6px}
+  .space{border-radius:28px}
+  .flow-ed{position:fixed;left:0;right:0;bottom:0;top:auto!important;width:auto;max-height:70vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));animation:sheet .25s cubic-bezier(.2,.8,.2,1)}
+  .flow-ed .btn,.flow-ed select,.flow-ed input{min-height:44px}
+}
+@keyframes sheet{from{transform:translateY(100%)}}
 /* ---------- views: home (folders) and the backtester itself ---------- */
 .crumb{display:none;color:var(--mute);font-weight:400;margin-left:10px}
 .crumb::before{content:"/";margin-right:10px;color:var(--line)}
@@ -355,7 +421,8 @@ dialog #authGo{margin-top:4px}
 <main class="home" id="home" aria-labelledby="homeTitle"></main>
 
 <main class="grid" id="work">
-  <aside class="builder" id="builder" aria-label="Strategy rules"></aside>
+  <section class="flow" id="flow" aria-label="Strategy flowchart"></section>
+  <aside class="builder" id="builder" aria-label="Strategy settings"></aside>
   <section class="results" id="results" aria-live="polite"></section>
 </main>
 
@@ -472,6 +539,7 @@ dialog #authGo{margin-top:4px}
 <script src="config.js"></script>
 <script src="store.js"></script>
 <script src="engine.js"></script>
+<script src="flow.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
