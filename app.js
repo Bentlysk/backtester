@@ -1364,9 +1364,9 @@ function openStratDetails(id) {
       .map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="num ${c || ''}">${esc(v)}</dd>`).join('') + `<dt>Run on</dt><dd>${esc(data)}</dd>`
     : `<dt>Results</dt><dd>${esc(err || 'Load some price data to see how it does.')}</dd>`;
   const acts = { buy: 'Buy', sell: 'Sell', close: 'Close' };
-  const flowLines = s.spaces.map(sp => {
+  const flowLines = s.spaces.map((sp, i) => {
     const ps = Flow.paths(sp).filter(p => (p.act !== 'buy' || s.direction !== 'short') && (p.act !== 'sell' || s.direction !== 'long'));
-    const head = `<li><span>Space</span>${esc(sp.title || Flow.spaceTitle(sp, s))}</li>`;
+    const head = `<li><span>${s.spaces.length > 1 ? 'Conditions ' + (i + 1) : 'Conditions'}</span>${esc(sp.title || Flow.spaceTitle(sp, s))}</li>`;
     if (!ps.length) return head + `<li class="none"><span>Paths</span>No Buy or Sell connected</li>`;
     return head + ps.slice(0, 8).map(p => `<li><span>${acts[p.act] || esc(p.act)}</span><div>${p.steps.length ? p.steps.map(esc).join('<br>then ') : 'Every live bar'}</div></li>`).join('') + (ps.length > 8 ? `<li class="none"><span></span>and ${ps.length - 8} more paths</li>` : '');
   }).join('');
@@ -1410,7 +1410,7 @@ const TOUR = [
   { view: 'home', el: '#sec-datasets', t: 'Your price data', b: 'Upload CSVs exported from TradingView, MetaTrader or your broker, and sort them into folders the same way. A simulated sample is always here to practise on.' },
   { view: 'home', el: '#sec-stats', t: 'Compare at a glance', b: 'Pick which strategies and which numbers to show here. Each one is run on the price data you have open, so you can compare them side by side.' },
   { view: 'home', el: '#openWork', t: 'Open the backtester', b: 'Pick up where you left off, or click a strategy to open it. Clicking a CSV shows its details, where you can rename it or use it.' },
-  { view: 'work', tab: 'strategy', el: '#flow', t: 'Build the flowchart', b: 'The space is your primary condition, like an opening range. Inside it, connect bricks top to bottom: an indicator, branches such as above 50, and an action like Buy. Click + under any brick to add the next one, and drag bricks to move them.' },
+  { view: 'work', tab: 'strategy', el: '#flow', t: 'Build the flowchart', b: 'Conditions start from a primary, like an opening range. Inside, connect bricks top to bottom: an indicator, branches such as above 50, and an action like Buy. Several branches can wire into one Buy. Click + under any brick to add the next one, drag bricks to move them, and use + Add conditions for another block.' },
   { view: 'work', tab: 'strategy', el: '#builder', t: 'Set the rest', b: 'Session, stops, targets and position size live here. Every change re-runs the test, and the bar at the bottom shows how it does.' },
   { view: 'work', tab: 'results', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
   { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }

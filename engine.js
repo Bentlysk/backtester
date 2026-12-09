@@ -250,16 +250,19 @@ function test(series, left, op, right, i, bars) {
 }
 
 /* ---------- flowchart spaces (format v2) ----------
-   A space holds bricks that each point at a parent ("space" for the top row, null when loose).
+   A space (shown as a "Conditions" block) holds bricks that each point at a parent ("space" for the
+   top row, null when loose). An action's parent may also be a list: it fires when any of them is reached.
    indicator: holds a value; its children are branches that test that value.
    branch:    a test on the parent indicator's value (gt, crossesAbove, rising, other, ...).
    condition: an indicator and one test in one brick ("ATR rising over 3 bars").
    action:    buy, sell or close; ends the path.
    Each bar the engine follows every true branch; "other" is true when none of its sibling tests are. */
 const TESTS = new Set(['branch', 'condition']);
+// The bricks a brick hangs from (one parent, or several for an action).
+function ups(b) { const p = b && b.parent; return Array.isArray(p) ? p : p != null ? [p] : []; }
 function childMap(sp) {
   const kids = {};
-  for (const [id, b] of Object.entries(sp.bricks || {})) { const p = b.parent; if (p == null) continue; (kids[p] = kids[p] || []).push(id); }
+  for (const [id, b] of Object.entries(sp.bricks || {})) for (const p of ups(b)) (kids[p] = kids[p] || []).push(id);
   return kids;
 }
 // Ids of bricks that hang off the space (directly or through other bricks); everything else is loose.
@@ -269,34 +272,36 @@ function connected(sp) {
   return out;
 }
 function compileSpace(sp, series, ctx) {
-  const B = sp.bricks || {}, kids = childMap(sp);
+  const B = sp.bricks || {}, kids = childMap(sp), conn = connected(sp);
+  const ids = Object.keys(B).filter(id => conn.has(id));
   const pr = sp.primary;
   let live = () => true;
   if (pr && pr.kind === 'range') { const r = ctx.ranges[pr.id]; if (!r) throw new Error('No range named "' + pr.id + '".'); live = i => isFinite(r.high[i]); }
   else if (pr && pr.kind && pr.kind !== 'value') live = i => isFinite(valueAt(series, pr, i));
-  function truth(id, parentOperand, i) {
+  function own(id, i) {               // the brick's own test, ignoring whether its parent passed
     const b = B[id];
-    if (b.type === 'branch') return test(series, parentOperand, b.op, b.right, i, b.bars);
+    if (b.type === 'branch') { const p = B[b.parent]; return !!p && p.type === 'indicator' && test(series, p.operand, b.op, b.right, i, b.bars); }
     if (b.type === 'condition') return test(series, b.operand, b.op, b.right, i, b.bars);
-    return true;                                    // indicators and actions pass straight through
+    return true;                      // indicators and actions pass straight through
   }
-  function children(pid, parentOperand, i, out, depth) {
-    const list = kids[pid]; if (!list || depth > 64) return;
-    const ok = list.map(id => B[id].type === 'other' ? null : truth(id, parentOperand, i));
-    const anyTest = list.some((id, k) => ok[k] && TESTS.has(B[id].type));
-    list.forEach((id, k) => { if (B[id].type === 'other' ? !anyTest : ok[k]) visit(id, i, out, depth + 1); });
+  // Which bricks did bar i reach? A brick is reached when one of its parents was and its own test is true.
+  function at(i) {
+    const out = { hits: [], actions: [] }; if (!live(i)) return out;
+    const memo = { space: true }, mine = {};
+    const ownOf = id => (id in mine ? mine[id] : (mine[id] = own(id, i)));
+    const pass = id => {
+      if (id in memo) return memo[id];
+      const b = B[id]; if (!b) return false;
+      memo[id] = false;               // guards against loops in hand-written files
+      let ok = ups(b).some(pass);
+      if (ok && b.type === 'other') ok = !(kids[b.parent] || []).some(k => TESTS.has(B[k].type) && ownOf(k));
+      else if (ok) ok = ownOf(id);
+      return (memo[id] = ok);
+    };
+    for (const id of ids) if (pass(id)) { out.hits.push(id); if (B[id].type === 'action') out.actions.push(id); }
+    return out;
   }
-  function visit(id, i, out, depth) {
-    const b = B[id];
-    out.hits.push(id);
-    if (b.type === 'action') { out.actions.push(id); return; }
-    children(id, b.type === 'indicator' ? b.operand : null, i, out, depth);
-  }
-  return {
-    live,
-    at(i) { const out = { hits: [], actions: [] }; if (live(i)) children('space', null, i, out, 0); return out; },
-    actionOf: id => B[id] && B[id].do
-  };
+  return { live, at, actionOf: id => B[id] && B[id].do };
 }
 
 // v1 (long/short condition lists) to v2 (one space). Conditions joined by "all" become a chain of
@@ -318,9 +323,43 @@ function fromV1(s) {
   return { id: 's1', title: rg ? rg.minutes + ' minute opening range' : 'Every bar', primary: rg ? { kind: 'range', id: rg.id } : null, bricks, layout: {} };
 }
 
+// Indicators always branch below: a condition brick ("ATR rising") becomes an indicator ("ATR") with one
+// branch ("rising"), and the bricks under it move under the branch. Same trades. A condition with an
+// "other" beside it is left alone, because "other" only looks at the tests beside it.
+function splitConditions(x) {
+  const B = x.bricks, kids = childMap(x);
+  let n = 1; const fresh = () => { while (B['b' + n]) n++; return 'b' + n; }, made = [];
+  for (const id of Object.keys(B)) {
+    const b = B[id]; if (b.type !== 'condition') continue;
+    const sibs = ups(b).flatMap(p => kids[p] || []);
+    if (sibs.some(k => B[k] && B[k].type === 'other')) continue;
+    const nb = fresh(), br = { type: 'branch', parent: id, op: b.op };
+    if (b.right) br.right = b.right; if (b.bars != null) br.bars = b.bars;
+    for (const k of kids[id] || []) { const c = B[k]; c.parent = Array.isArray(c.parent) ? c.parent.map(p => p === id ? nb : p) : nb; }
+    b.type = 'indicator'; delete b.op; delete b.right; delete b.bars;
+    B[nb] = br; made.push(id);
+  }
+  // Two split bricks that read the same value side by side ("Close crosses above Range high" and "Close crosses
+  // below Range low") share one indicator, with both branches under it.
+  for (const id of made) {
+    const b = B[id]; if (!b || Array.isArray(b.parent) || b.parent == null) continue;
+    const key = JSON.stringify(b.operand);
+    const twin = Object.keys(B).find(k => k !== id && B[k].type === 'indicator' && B[k].parent === b.parent && JSON.stringify(B[k].operand) === key);
+    if (!twin) continue;
+    for (const c of Object.values(B)) if (c.parent === id) c.parent = twin;
+    delete B[id]; delete (x.layout || {})[id];
+  }
+}
 function normSpace(sp, i) {
   const x = Object.assign({ id: 's' + (i + 1), title: 'Every bar', primary: null, bricks: {}, layout: {} }, sp || {});
-  for (const b of Object.values(x.bricks)) if (b.parent === undefined) b.parent = null;
+  for (const b of Object.values(x.bricks)) {
+    if (b.parent === undefined) b.parent = null;
+    if (Array.isArray(b.parent)) {        // several parents: only actions take them; one left becomes a plain parent
+      const ps = [...new Set(b.parent.filter(p => p === 'space' || x.bricks[p]))];
+      b.parent = b.type === 'action' && ps.length > 1 ? ps : ps[0] || null;
+    }
+  }
+  splitConditions(x);
   return x;
 }
 
@@ -380,8 +419,9 @@ function run(rawData, strat) {
       const c = spaces[k];
       if (c.live(i)) flow.live[sp.id] = (flow.live[sp.id] || 0) + 1;
       const r = c.at(i);
-      for (const id of r.hits) flow.hits[id] = (flow.hits[id] || 0) + 1;
-      for (const id of r.actions) { const a = c.actionOf(id); if (a === 'buy' && longOK) buy.push(id); else if (a === 'sell' && shortOK) sell.push(id); else if (a === 'close') close = true; }
+      const h = flow.hits[sp.id] = flow.hits[sp.id] || {};
+      for (const id of r.hits) h[id] = (h[id] || 0) + 1;
+      for (const id of r.actions) { const a = c.actionOf(id), key = [sp.id, id]; if (a === 'buy' && longOK) buy.push(key); else if (a === 'sell' && shortOK) sell.push(key); else if (a === 'close') close = true; }
     });
     if (buy.length && sell.length) flow.conflicts++;
     const dir = buy.length && !sell.length ? 1 : sell.length && !buy.length ? -1 : 0;
@@ -427,7 +467,7 @@ function run(rawData, strat) {
         const risk = isFinite(riskDist) ? (riskDist / pip) * pipVal * lots + s.costs.commissionPerLot * lots : NaN;
         pos = { dir, entry, stop, stop0: stop, target, lots, i, risk, best: entry };
         perDay[td] = cnt + 1;
-        for (const id of pending.from || []) flow.trades[id] = (flow.trades[id] || 0) + 1;
+        for (const [sid, id] of pending.from || []) { const t = flow.trades[sid] = flow.trades[sid] || {}; t[id] = (t[id] || 0) + 1; }
       }
       pending = null;
     }
@@ -518,6 +558,7 @@ function normalize(st) {
   if (!Array.isArray(s.spaces) || !s.spaces.length) s.spaces = [fromV1(s)];
   delete s.entry;
   s.spaces = s.spaces.map(normSpace);
+  const seen = new Set(); s.spaces.forEach(sp => { let id = sp.id, n = 1; while (seen.has(id)) id = 's' + (++n); sp.id = id; seen.add(id); });
   s.version = 2;
   s.market = Object.assign(marketFor(s.symbol), s.market || {});
   s.account = Object.assign({ balance: 10000 }, s.account || {});
@@ -543,6 +584,6 @@ function mirror(rule) {
   return { match: rule.match, conditions: rule.conditions.map(c => ({ left: flipOperand(c.left, c.right), op: flipOp[c.op] || c.op, right: flipOperand(c.right, c.left) })) };
 }
 
-const API = { parseCSV, resample, slice, run, normalize, mirror, connected, childMap, test, marketFor, detectBarSec, localInfo, tzOffsetMin, indicators: { sma, ema, rsi, atr } };
+const API = { parseCSV, resample, slice, run, normalize, mirror, connected, childMap, ups, test, marketFor, detectBarSec, localInfo, tzOffsetMin, indicators: { sma, ema, rsi, atr } };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.BT = API;
 })(typeof self !== 'undefined' ? self : this);

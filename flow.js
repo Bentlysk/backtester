@@ -1,29 +1,89 @@
-// The flowchart builder. A strategy's "space" is a rounded canvas named after its primary condition
-// (an opening range, or every bar). Inside it, bricks connect top to bottom: indicators split into
-// branches ("above 50"), branches lead to more bricks, and paths end in Buy, Sell or Close.
-// Bricks are stored flat in space.bricks, each pointing at its parent; positions live in space.layout.
+// The flowchart builder. One canvas holds one or more Conditions bricks (stored as `spaces`): each names
+// when its tree is checked (every bar, or an opening range) and has its own tree under it. Bricks connect
+// top to bottom: indicators split into branches ("above 50", "rising"), and paths end in Buy, Sell or
+// Close. An action can take wires from several branches of its tree and fires when any of them is reached.
+//
+// Storage keeps each tree in its own space (bricks flat, each pointing at its parent, "space" for the top
+// row; an action may list several parents). Here all trees are edited as one graph, `W`, where the top of
+// space s1 is the brick "@s1". Every change is written back to the spaces by commit().
 // app.js mounts this with Flow.mount(el, api) and calls Flow.render() whenever the strategy is replaced.
 (() => {
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clone = o => JSON.parse(JSON.stringify(o));
 const fmtInt = n => Number(n || 0).toLocaleString('en-US');
-const GAP_X = 28, GAP_Y = 64, PAD = 40, TOP = 112;      // TOP: room for the space's title pill above the first row
+const GAP_X = 28, GAP_Y = 64, PAD = 40, TOP = 112, ROOT_GAP = 80;   // TOP: room for the Conditions brick above the first row
 const BRANCH_OPS = [['gt', 'above'], ['lt', 'below'], ['gte', 'at or above'], ['lte', 'at or below'], ['crossesAbove', 'crosses above'], ['crossesBelow', 'crosses below'], ['rising', 'rising'], ['falling', 'falling'], ['other', 'other']];
 const COND_OPS = BRANCH_OPS.filter(o => o[0] !== 'other');
 const ACTIONS = [['buy', 'Buy'], ['sell', 'Sell'], ['close', 'Close position']];
-const TYPE_NAME = { indicator: 'Indicator', branch: 'Branch', condition: 'Condition', action: 'Action', other: 'Other' };
+// Indicators always branch below. The engine turns older "condition" bricks (an indicator with its own test)
+// into an indicator and a branch; one only stays when an "other" sits beside it.
+const TYPE_NAME = { indicator: 'Indicator', branch: 'Branch', condition: 'Indicator test', action: 'Action', other: 'Other' };
 
 let api = null, root = null, vp = null, stage = null, wires = null, ed = null;
 let view = { x: 0, y: 0, z: 1 }, sel = null, selWire = null, edFor = null, undo = [], redo = [], counts = null;
-
-/* ---------- reading the strategy ---------- */
 const S = () => api.get();
-const SP = () => { const s = S(); return s && s.spaces && s.spaces[0]; };
-const B = id => SP().bricks[id];
-const kidsOf = pid => Object.keys(SP().bricks).filter(id => SP().bricks[id].parent === pid);
-const isLoose = id => { const sp = SP(); let p = sp.bricks[id] && sp.bricks[id].parent, n = 0; while (p && p !== 'space' && n++ < 99) { if (!sp.bricks[p]) return true; p = sp.bricks[p].parent; } return p !== 'space'; };
-function isUnder(id, anc) { let p = id, n = 0; while (p && n++ < 99) { if (p === anc) return true; p = B(p) ? B(p).parent : null; } return false; }
-function newId() { let n = 1; while (SP().bricks['b' + n]) n++; return 'b' + n; }
+
+/* ---------- the working graph ---------- */
+// The bricks a brick hangs from: one parent, or several for an action.
+const ups = b => { const p = b && b.parent; return Array.isArray(p) ? p : p != null ? [p] : []; };
+const setUps = (b, ps) => { b.parent = ps.length > 1 ? ps : ps[0] || null; };
+const isRoot = id => typeof id === 'string' && id[0] === '@';
+const rootOf = sp => '@' + sp.id;
+const spaceOf = rid => S().spaces.find(sp => rootOf(sp) === rid);
+let W = { bricks: {}, layout: {}, home: {} }, loadedFor = null, loadedSpaces = null, renamed = false;
+
+// Build W from the spaces. Brick ids are made unique across spaces on the way in.
+function load() {
+  const s = S(); W = { bricks: {}, layout: {}, home: {} }; renamed = false;
+  for (const sp of s.spaces) {
+    const R = rootOf(sp), ren = {};
+    for (const id of Object.keys(sp.bricks || {})) {
+      let nid = id;
+      if (id in W.bricks) { let n = 1; while (('b' + n) in W.bricks || sp.bricks['b' + n]) n++; nid = 'b' + n; renamed = true; }
+      ren[id] = nid; W.bricks[nid] = null;
+    }
+    for (const [id, b0] of Object.entries(sp.bricks || {})) {
+      const b = clone(b0); setUps(b, ups(b0).map(p => p === 'space' ? R : ren[p] || p));
+      W.bricks[ren[id]] = b; W.home[ren[id]] = sp.id;
+      if (sp.layout && sp.layout[id]) W.layout[ren[id]] = Object.assign({}, sp.layout[id]);
+    }
+    if (sp.layout && sp.layout.space) W.layout[R] = Object.assign({}, sp.layout.space);
+  }
+  loadedFor = s; loadedSpaces = s.spaces;
+}
+const stale = () => loadedFor !== S() || loadedSpaces !== S().spaces;
+// The Conditions bricks a brick hangs off (through any of its parents).
+function rootsOf(id, bricks = W.bricks) {
+  const out = new Set(), seen = new Set(), stack = isRoot(id) ? [id] : ups(bricks[id]).slice();
+  while (stack.length) { const p = stack.pop(); if (isRoot(p)) { out.add(p); continue; } if (seen.has(p) || !bricks[p] || seen.size > 600) continue; seen.add(p); stack.push(...ups(bricks[p])); }
+  return out;
+}
+// Write W back into the spaces: each brick goes to the space whose tree it hangs off; loose ones stay where they were.
+function commit() {
+  const s = S(), first = s.spaces[0];
+  const per = Object.fromEntries(s.spaces.map(sp => [sp.id, { bricks: {}, layout: {} }]));
+  for (const [id, b] of Object.entries(W.bricks)) {
+    const rs = [...rootsOf(id)], sid = rs.length ? rs[0].slice(1) : (per[W.home[id]] ? W.home[id] : first.id);
+    W.home[id] = sid;
+    const out = clone(b); setUps(out, ups(b).map(p => isRoot(p) ? 'space' : p));
+    per[sid].bricks[id] = out; if (W.layout[id]) per[sid].layout[id] = Object.assign({}, W.layout[id]);
+  }
+  for (const sp of s.spaces) { sp.bricks = per[sp.id].bricks; sp.layout = per[sp.id].layout; if (W.layout[rootOf(sp)]) sp.layout.space = Object.assign({}, W.layout[rootOf(sp)]); }
+  loadedFor = s; loadedSpaces = s.spaces;
+}
+function changed(full) { commit(); api.change(!!full); }
+
+const B = id => W.bricks[id];
+const roots = () => S().spaces.map(rootOf);
+const kidsOf = pid => Object.keys(W.bricks).filter(id => ups(W.bricks[id]).includes(pid));
+const isLoose = id => rootsOf(id).size === 0;
+// Is `anc` the brick itself or above it on any path?
+function isUnder(id, anc) {
+  const seen = new Set(), stack = [id];
+  while (stack.length) { const p = stack.pop(); if (p === anc) return true; if (seen.has(p) || !B(p) || seen.size > 600) continue; seen.add(p); stack.push(...ups(B(p))); }
+  return false;
+}
+const newId = () => { let n = 1; while (W.bricks['b' + n]) n++; return 'b' + n; };
 
 /* ---------- words ---------- */
 function opText(o) {
@@ -46,7 +106,7 @@ function testText(b) {
   if (b.op === 'other') return 'other';
   if (b.op === 'rising' || b.op === 'falling') return b.op + ' over ' + (b.bars || 1) + ' bar' + ((b.bars || 1) === 1 ? '' : 's');
   const name = (BRANCH_OPS.find(o => o[0] === b.op) || [0, b.op])[1];
-  return name + ' ' + (b.right ? (b.right.kind === 'value' ? opText(b.right) : opText(b.right)) : '?');
+  return name + ' ' + (b.right ? opText(b.right) : '?');
 }
 function label(b) {
   switch (b.type) {
@@ -62,29 +122,31 @@ function spaceTitle(sp, s) {
   if (sp.primary && sp.primary.kind === 'range') { const r = (s.ranges || []).find(x => x.id === sp.primary.id); return r ? r.minutes + ' minute opening range' : 'Opening range'; }
   return 'Every bar';
 }
-// Every path from the top of the space to an action, in words (used by the strategy details pop-up).
+// Every path from a Conditions brick to an action, in words (used by the strategy details pop-up).
+// An action with several wires in gets one path per wire.
 function paths(sp) {
   const out = [], bricks = sp.bricks || {};
-  const kids = pid => Object.keys(bricks).filter(id => bricks[id].parent === pid);
+  const kids = pid => Object.keys(bricks).filter(id => ups(bricks[id]).includes(pid));
+  const labelUnder = b => { const p = bricks[b.parent]; return (p && p.type === 'indicator' ? opText(p.operand) + ' ' : '') + testText(b); };
   const walk = (id, trail, n) => {
     if (n > 64) return; const b = bricks[id];
     if (b.type === 'action') { out.push({ act: b.do, steps: trail }); return; }
-    const next = b.type === 'indicator' ? trail : trail.concat(b.type === 'branch' || b.type === 'other' ? labelUnder(b, bricks) : label(b));
+    const next = b.type === 'indicator' ? trail : trail.concat(b.type === 'branch' || b.type === 'other' ? labelUnder(b) : label(b));
     kids(id).forEach(k => walk(k, next, n + 1));
   };
-  const labelUnder = (b, bs) => { const p = bs[b.parent]; return (p && p.type === 'indicator' ? opText(p.operand) + ' ' : '') + testText(b); };
   kids('space').forEach(k => walk(k, [], 0));
   return out;
 }
 
 /* ---------- history ---------- */
-function snap() { undo.push(JSON.stringify({ sp: SP(), ranges: S().ranges })); if (undo.length > 60) undo.shift(); redo = []; }
+const state = () => JSON.stringify({ spaces: S().spaces, ranges: S().ranges });
+function snap() { undo.push(state()); if (undo.length > 60) undo.shift(); redo = []; }
 function restore(from, to) {
-  if (!from.length) return; to.push(JSON.stringify({ sp: SP(), ranges: S().ranges }));
-  const x = JSON.parse(from.pop()); S().spaces[0] = x.sp; S().ranges = x.ranges; sel = null; selWire = null; closeEd(); render(); api.change(true);
+  if (!from.length) return; to.push(state());
+  const x = JSON.parse(from.pop()); S().spaces = x.spaces; S().ranges = x.ranges; sel = null; selWire = null; closeEd(); render(); api.change(true);
 }
-// Every edit goes through here: snapshot, change, redraw, re-run.
-function edit(fn, opts = {}) { snap(); fn(SP()); if (opts.tidy || autoTidy()) tidy(); draw(); api.change(!!opts.full); }
+// Every edit goes through here: snapshot, change, redraw, save, re-run.
+function edit(fn, opts = {}) { snap(); fn(W); if (opts.tidy || autoTidy()) tidy(); commit(); draw(); api.change(!!opts.full); }
 const autoTidy = () => matchMedia('(max-width: 700px)').matches;
 
 /* ---------- rendering ---------- */
@@ -93,14 +155,14 @@ function mount(el, a) {
   root.innerHTML = `<div class="flow-head">
       <div class="flow-tray" role="toolbar" aria-label="Add a brick">
         <span class="flow-lbl">Add</span>
+        <button class="btn small" type="button" data-newroot title="Another Conditions brick, with its own tree, checked on every bar alongside the others">Conditions</button>
         <button class="btn small" type="button" data-new="indicator" title="A value such as RSI or a moving average, that branches below">Indicator</button>
-        <button class="btn small" type="button" data-new="condition" title="One test in one brick, such as ATR rising">Condition</button>
         <button class="btn small" type="button" data-new="action" title="Buy, Sell or Close position">Action</button>
       </div>
       <div class="flow-tools" role="toolbar" aria-label="Flowchart view">
         <button class="btn small" type="button" data-undo title="Undo (Ctrl+Z)">Undo</button>
         <button class="btn small" type="button" data-redo title="Redo (Ctrl+Shift+Z)">Redo</button>
-        <button class="btn small" type="button" data-tidy title="Lay the tree out neatly">Tidy</button>
+        <button class="btn small" type="button" data-tidy title="Lay the trees out neatly">Tidy</button>
         <button class="btn small" type="button" data-fit title="Fit everything in view">Fit</button>
         <button class="btn small zbtn" type="button" data-zoom="-1" aria-label="Zoom out">−</button>
         <button class="btn small zbtn" type="button" data-zoom="1" aria-label="Zoom in">+</button>
@@ -123,57 +185,55 @@ function mount(el, a) {
 // layout, so while the backtester is hidden this waits until shown() is called.
 let pendingRender = false;
 function render() {
-  if (!api || !SP()) return;
+  if (!api || !S()) return;
+  load(); if (renamed) commit();
   if (!root.offsetParent) { pendingRender = true; return; }
-  pendingRender = false; counts = null;
-  const sp = SP();
+  pendingRender = false;
   draw();
-  if (Object.keys(sp.bricks).some(id => !sp.layout[id]) || !sp.layout.space) { tidy(true); place(); }
+  if (Object.keys(W.bricks).some(id => !W.layout[id]) || roots().some(r => !W.layout[r])) { tidy(true); commit(); place(); }
   fit(false);
 }
-function redraw() { if (!api || !SP()) return; if (!root.offsetParent) { pendingRender = true; return; } draw(); placeEd(); }
+function redraw() { if (!api || !S()) return; if (stale()) return render(); if (!root.offsetParent) { pendingRender = true; return; } draw(); placeEd(); }
 function shown() { if (pendingRender) requestAnimationFrame(render); }
 function reset() { undo = []; redo = []; sel = null; selWire = null; closeEd(); closeMenu(); }
 
 function brickHTML(id, b) {
   const loose = isLoose(id), c = counts ? (b.type === 'action' ? counts.trades[id] || 0 : counts.hits[id] || 0) : null;
-  const tag = b.type === 'action' ? 'act-' + b.do : b.type;
+  const tag = b.type === 'action' ? 'act-' + b.do : b.type === 'condition' ? 'indicator condition' : b.type;
   return `<div class="brick ${tag}${loose ? ' loose' : ''}${sel === id ? ' sel' : ''}" data-id="${id}" tabindex="0" role="button" aria-label="${esc(TYPE_NAME[b.type] + ': ' + label(b) + (loose ? ', not connected' : ''))}">
-    ${b.parent ? '<span class="port in" aria-hidden="true"></span>' : ''}
+    ${ups(b).length ? '<span class="port in" aria-hidden="true"></span>' : ''}
     <span class="bk-t">${esc(label(b))}</span>
     ${c != null && !loose ? `<span class="bk-n" title="${b.type === 'action' ? 'Trades opened from this brick' : 'Bars that reached this brick'}">${fmtInt(c)} ${b.type === 'action' ? (c === 1 ? 'trade' : 'trades') : 'bars'}</span>` : ''}
     ${b.type !== 'action' ? `<span class="port out" data-port="${id}" title="Drag to connect"></span><button class="add" type="button" data-add="${id}" aria-label="Add a brick under ${esc(label(b))}">+</button>` : ''}
   </div>`;
 }
+function rootHTML(sp) {
+  const s = S(), R = rootOf(sp), title = sp.title || spaceTitle(sp, s), live = counts && counts.live[sp.id];
+  return `<div class="space-top${sel === R ? ' sel' : ''}" data-id="${esc(R)}" tabindex="0" role="button" aria-label="${esc('Conditions: ' + title + '. Press Enter to change them.')}">
+    <span class="bk-t">${esc(title)}</span>${counts ? `<span class="bk-n">${fmtInt(live || 0)} bars live</span>` : ''}<span class="port out" data-port="${esc(R)}" title="Drag to connect"></span><button class="add" type="button" data-add="${esc(R)}" aria-label="Add a brick under ${esc(title)}">+</button></div>`;
+}
 function draw() {
-  const sp = SP(), s = S();
+  if (stale()) load();
   // remember each brick's width, so one whose text changes grows or shrinks around its centre instead of jumping
   const was = {}; stage.querySelectorAll('.brick,.space-top').forEach(n => { was[n.dataset.id] = n.offsetWidth; n.remove(); });
-  const title = sp.title || spaceTitle(sp, s);
-  const top = document.createElement('div');
-  top.className = 'space-top' + (sel === 'space' ? ' sel' : '');
-  top.dataset.id = 'space'; top.tabIndex = 0; top.setAttribute('role', 'button'); top.setAttribute('aria-label', 'Space: ' + title + '. Press Enter to change it.');
-  top.innerHTML = `<span class="bk-t">${esc(title)}</span>${counts && counts.live != null ? `<span class="bk-n">${fmtInt(counts.live)} bars live</span>` : ''}<span class="port out" data-port="space" title="Drag to connect"></span><button class="add" type="button" data-add="space" aria-label="Add a brick at the top">+</button>`;
-  stage.appendChild(top);
   const frag = document.createElement('div');
-  frag.innerHTML = Object.entries(sp.bricks).map(([id, b]) => brickHTML(id, b)).join('');
+  frag.innerHTML = S().spaces.map(rootHTML).join('') + Object.entries(W.bricks).map(([id, b]) => brickHTML(id, b)).join('');
   [...frag.children].forEach(n => stage.appendChild(n));
   stage.querySelectorAll('.brick,.space-top').forEach(n => {
-    const id = n.dataset.id, w0 = was[id], w1 = n.offsetWidth, L = id === 'space' ? sp.layout.space : sp.layout[id];
+    const id = n.dataset.id, w0 = was[id], w1 = n.offsetWidth, L = W.layout[id];
     if (w0 && w1 && w0 !== w1 && L) L.x = Math.round(L.x + (w0 - w1) / 2);
   });
   place(); sizeSpace(); note();
 }
-function pos(id) { const sp = SP(); return id === 'space' ? (sp.layout.space || { x: PAD, y: 24 }) : sp.layout[id] || { x: PAD, y: TOP }; }
-function el(id) { return stage.querySelector(`[data-id="${id}"]`); }
+function pos(id) { return W.layout[id] || (isRoot(id) ? { x: PAD, y: 24 } : { x: PAD, y: TOP }); }
+function el(id) { return stage.querySelector(`[data-id="${CSS.escape(id)}"]`); }
 function place() {
   stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id); n.style.transform = `translate(${p.x}px,${p.y}px)`; });
   stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
-  // hexagonal dot grid that pans and zooms with the bricks
-  // Honeycomb: dots only on hexagon corners (edge d), four per tile, no dot in a hexagon's middle.
-  const d = 24 * view.z, W = d * Math.sqrt(3), H = 3 * d, x = view.x, y = view.y;
-  vp.style.backgroundSize = `${W}px ${H}px`;
-  vp.style.backgroundPosition = [[0, d], [0, 2 * d], [W / 2, d / 2], [W / 2, 2.5 * d]].map(([a, b]) => `${x + a}px ${y + b}px`).join(', ');
+  // Honeycomb dot grid that pans and zooms with the bricks: dots only on hexagon corners (edge d).
+  const d = 24 * view.z, Wd = d * Math.sqrt(3), x = view.x, y = view.y;
+  vp.style.backgroundSize = `${Wd}px ${3 * d}px`;
+  vp.style.backgroundPosition = [[0, d], [0, 2 * d], [Wd / 2, d / 2], [Wd / 2, 2.5 * d]].map(([a, b]) => `${x + a}px ${y + b}px`).join(', ');
   drawWires();
 }
 function anchor(id, end) {
@@ -181,14 +241,14 @@ function anchor(id, end) {
   return end === 'out' ? { x: p.x + n.offsetWidth / 2, y: p.y + n.offsetHeight } : { x: p.x + n.offsetWidth / 2, y: p.y };
 }
 const curve = (a, b) => { const dy = Math.max(24, Math.abs(b.y - a.y) / 2); return `M${a.x},${a.y} C${a.x},${a.y + dy} ${b.x},${b.y - dy} ${b.x},${b.y}`; };
+// A wire is named "child|parent", so an action with several wires in has one name per wire.
 function drawWires(temp) {
-  const sp = SP(); let h = '';
-  for (const [id, b] of Object.entries(sp.bricks)) {
-    if (!b.parent) continue;
-    const a = anchor(b.parent, 'out'), c = anchor(id, 'in'); if (!a || !c) continue;
-    const d = curve(a, c), on = selWire === id;
-    h += `<path class="hit" data-wire="${id}" d="${d}"/><path class="w${on ? ' sel' : ''}${isLoose(id) ? ' loose' : ''}" d="${d}"/>`;
-    if (on) { const m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }; h += `<g class="cut" data-cut="${id}" transform="translate(${m.x},${m.y})"><circle r="11"/><path d="M-4,-4L4,4M4,-4L-4,4"/></g>`; }
+  let h = '';
+  for (const [id, b] of Object.entries(W.bricks)) for (const p of ups(b)) {
+    const a = anchor(p, 'out'), c = anchor(id, 'in'); if (!a || !c) continue;
+    const key = id + '|' + p, d = curve(a, c), on = selWire === key;
+    h += `<path class="hit" data-wire="${esc(key)}" d="${d}"/><path class="w${on ? ' sel' : ''}${!isRoot(p) && isLoose(p) ? ' loose' : ''}" d="${d}"/>`;
+    if (on) { const m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }; h += `<g class="cut" data-cut="${esc(key)}" transform="translate(${m.x},${m.y})"><circle r="11"/><path d="M-4,-4L4,4M4,-4L-4,4"/></g>`; }
   }
   if (temp) h += `<path class="w temp" d="${curve(temp.a, temp.b)}"/>`;
   wires.innerHTML = h;
@@ -198,67 +258,76 @@ function bounds() {
   stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id); x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + n.offsetWidth); y1 = Math.max(y1, p.y + n.offsetHeight + 34); });
   return isFinite(x0) ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: 300, y1: 200 };
 }
-// The space grows with the tree, up to 70% of the screen; past that it scrolls (pans) inside.
+// The canvas grows with the trees, up to 70% of the screen; past that it scrolls (pans) inside.
 function sizeSpace() {
   const b = bounds(), want = (b.y1 + PAD) * view.z + Math.max(0, view.y);
   vp.style.height = Math.round(Math.max(300, Math.min(innerHeight * 0.7, want))) + 'px';
   wires.setAttribute('width', Math.max(2000, b.x1 + 400)); wires.setAttribute('height', Math.max(1200, b.y1 + 400));
 }
 function fit(animate = true) {
-  const b = bounds(), W = vp.clientWidth || 800, H = Math.min(innerHeight * 0.7, Math.max(300, b.y1 + PAD));
-  const z = Math.max(0.4, Math.min(1, (W - 2 * 24) / (b.x1 - b.x0 + 1), (H - 2 * 16) / (b.y1 - b.y0 + 1)));
-  view = { z, x: (W - (b.x1 - b.x0) * z) / 2 - b.x0 * z, y: 16 - b.y0 * z + 8 };
+  const b = bounds(), Wv = vp.clientWidth || 800, H = Math.min(innerHeight * 0.7, Math.max(300, b.y1 + PAD));
+  const z = Math.max(0.4, Math.min(1, (Wv - 2 * 24) / (b.x1 - b.x0 + 1), (H - 2 * 16) / (b.y1 - b.y0 + 1)));
+  view = { z, x: (Wv - (b.x1 - b.x0) * z) / 2 - b.x0 * z, y: 16 - b.y0 * z + 8 };
   if (animate) { stage.classList.add('anim'); setTimeout(() => stage.classList.remove('anim'), 260); }
   place(); sizeSpace();
 }
 function note() {
-  const sp = SP(), ids = Object.keys(sp.bricks), loose = ids.filter(isLoose).length, acts = ids.filter(id => !isLoose(id) && B(id).type === 'action').length;
+  const ids = Object.keys(W.bricks), loose = ids.filter(isLoose).length, acts = ids.filter(id => !isLoose(id) && B(id).type === 'action').length;
   const msgs = [];
-  if (!ids.length) msgs.push('Empty. Click + under the title to add the first brick, or use Add above.');
+  if (!ids.length) msgs.push('Empty. Click + under Conditions to add the first brick, or use Add above.');
   else if (!acts) msgs.push('No Buy or Sell is connected yet, so this strategy never trades.');
   if (loose) msgs.push(loose + ' brick' + (loose === 1 ? ' is' : 's are') + ' not connected and ' + (loose === 1 ? 'is' : 'are') + ' ignored (shown faded).');
-  if (counts && counts.conflicts) msgs.push('On ' + fmtInt(counts.conflicts) + ' bar' + (counts.conflicts === 1 ? '' : 's') + ' the tree reached both Buy and Sell, so nothing happened.');
+  if (counts && counts.conflicts) msgs.push('On ' + fmtInt(counts.conflicts) + ' bar' + (counts.conflicts === 1 ? '' : 's') + ' the flowchart reached both Buy and Sell, so nothing happened.');
   root.querySelector('.flow-note').textContent = msgs.join(' ');
 }
 
-/* ---------- tidy: a top-to-bottom tree layout ---------- */
+/* ---------- tidy: top-to-bottom trees, side by side ---------- */
 function tidy(silent) {
-  const sp = SP(), w = id => { const n = el(id); return n ? n.offsetWidth : Math.max(90, label(sp.bricks[id]).length * 7.6 + 34); };
+  const w = id => { const n = el(id); return n ? n.offsetWidth : Math.max(90, (isRoot(id) ? 'Every bar' : label(W.bricks[id])).length * 7.6 + 34); };
   const h = id => { const n = el(id); return n ? n.offsetHeight : 40; };
-  const kids = pid => Object.keys(sp.bricks).filter(id => sp.bricks[id].parent === pid).sort((a, b) => ((sp.layout[a] || {}).x || 0) - ((sp.layout[b] || {}).x || 0));
+  // An action with several wires in is laid out under its first connected parent, then centred under all of them.
+  const home = id => { const ps = ups(W.bricks[id]); return ps.find(p => isRoot(p) || (W.bricks[p] && !isLoose(p))) || ps[0] || null; };
+  const kids = pid => Object.keys(W.bricks).filter(id => home(id) === pid).sort((a, b) => ((W.layout[a] || {}).x || 0) - ((W.layout[b] || {}).x || 0));
   const width = {};
-  const measure = (id, n) => { const k = n > 64 ? [] : kids(id); const own = id === 'space' ? 0 : w(id); const sum = k.reduce((t, c) => t + measure(c, n + 1), 0) + Math.max(0, k.length - 1) * GAP_X; return (width[id] = Math.max(own, sum)); };
+  const measure = (id, n) => { const ks = n > 64 ? [] : kids(id); const sum = ks.reduce((t, c) => t + measure(c, n + 1), 0) + Math.max(0, ks.length - 1) * GAP_X; return (width[id] = Math.max(w(id), sum)); };
   const lay = (id, x, y, n) => {
-    const k = n > 64 ? [] : kids(id), sum = k.reduce((t, c) => t + width[c], 0) + Math.max(0, k.length - 1) * GAP_X;
-    if (id !== 'space') sp.layout[id] = { x: Math.round(x + (width[id] - w(id)) / 2), y };
-    let cx = x + (width[id] - sum) / 2; const ny = y + (id === 'space' ? 0 : h(id) + GAP_Y);
-    k.forEach(c => { lay(c, cx, ny, n + 1); cx += width[c] + GAP_X; });
+    const ks = n > 64 ? [] : kids(id), sum = ks.reduce((t, c) => t + width[c], 0) + Math.max(0, ks.length - 1) * GAP_X;
+    W.layout[id] = { x: Math.round(x + (width[id] - w(id)) / 2), y: isRoot(id) ? 24 : y };
+    let cx = x + (width[id] - sum) / 2; const ny = isRoot(id) ? TOP : y + h(id) + GAP_Y;
+    ks.forEach(c => { lay(c, cx, ny, n + 1); cx += width[c] + GAP_X; });
   };
-  measure('space', 0); lay('space', PAD, TOP, 0);
-  const top = el('space'), tw = top ? top.offsetWidth : 200;
-  sp.layout.space = { x: Math.round(PAD + (width.space - tw) / 2), y: 24 };
+  let x = PAD;
+  for (const R of roots()) { measure(R, 0); lay(R, x, TOP, 0); x += width[R] + ROOT_GAP; }
   // loose bricks (and their own children) go in a column to the right
-  let lx = PAD + Math.max(width.space, tw) + 80, ly = TOP;
-  Object.keys(sp.bricks).filter(id => !sp.bricks[id].parent).forEach(id => { measure(id, 0); lay(id, lx, ly, 0); lx += width[id] + GAP_X * 2; });
+  Object.keys(W.bricks).filter(id => home(id) == null).forEach(id => { measure(id, 0); lay(id, x, TOP, 0); x += width[id] + GAP_X * 2; });
+  // centre each joined action under its parents, below the lowest one
+  Object.keys(W.bricks).filter(id => ups(W.bricks[id]).length > 1).forEach(id => {
+    const ps = ups(W.bricks[id]).filter(p => W.layout[p]); if (ps.length < 2) return;
+    const cx = ps.reduce((t, p) => t + W.layout[p].x + w(p) / 2, 0) / ps.length, y = Math.max(...ps.map(p => W.layout[p].y + h(p))) + GAP_Y;
+    W.layout[id] = { x: Math.round(cx - w(id) / 2), y };
+  });
   if (!silent) { stage.classList.add('anim'); setTimeout(() => stage.classList.remove('anim'), 260); }
 }
 
 /* ---------- adding, connecting, deleting ---------- */
 function canConnect(parent, child) {
-  if (child === parent || child === 'space') return 'A brick cannot connect to itself.';
-  const p = parent === 'space' ? { type: 'space' } : B(parent), c = B(child);
+  if (child === parent || isRoot(child)) return 'A brick cannot connect to that.';
+  const p = isRoot(parent) ? { type: 'space' } : B(parent), c = B(child);
   if (!p || !c) return 'Missing brick.';
   if (p.type === 'action') return 'An action ends its path, so nothing goes under it.';
-  if (parent !== 'space' && isUnder(parent, child)) return 'That would make a loop.';
+  if (ups(c).includes(parent)) return 'Those two are already connected.';
+  if (!isRoot(parent) && isUnder(parent, child)) return 'That would make a loop.';
   if (c.type === 'branch' && p.type !== 'indicator') return 'A branch like "' + label(c) + '" tests an indicator, so it goes under one.';
   if (p.type === 'indicator' && c.type !== 'branch' && c.type !== 'other') return 'Under an indicator, add branches such as "above 50" first.';
+  // each tree belongs to one Conditions brick, so a brick can't hang off two of them
+  const tryB = clone(W.bricks), cb = tryB[child]; setUps(cb, c.type === 'action' && ups(c).length ? ups(c).concat(parent) : [parent]);
+  if (Object.keys(tryB).some(id => rootsOf(id, tryB).size > 1)) return 'Each Conditions brick has its own tree, so one Buy or Sell can\'t join two of them.';
   return '';
 }
 function defaults(type, parent) {
-  const pb = parent && parent !== 'space' ? B(parent) : null;
+  const pb = parent && !isRoot(parent) ? B(parent) : null;
   switch (type) {
-    case 'indicator': { const k = (S().indicators || []).find(k => ['rsi', 'sma', 'ema', 'atr', 'highest', 'lowest', 'prevDay'].includes(k)) || 'rsi'; return { type, operand: api.defOperand(k) }; }
-    case 'condition': return { type, operand: api.defOperand('price'), op: 'crossesAbove', right: api.defOperand('sma') };
+    case 'indicator': { const k = (S().indicators || []).find(x => ['rsi', 'sma', 'ema', 'atr', 'highest', 'lowest', 'prevDay'].includes(x)) || 'rsi'; return { type, operand: api.defOperand(k) }; }
     case 'branch': {
       const o = pb && pb.operand, mid = o && (o.kind === 'rsi' || (o.kind === 'column' && /rsi/i.test(o.name))) ? 50 : null;
       return mid != null ? { type, op: 'gt', right: { kind: 'value', value: mid } } : o && o.kind === 'atr' ? { type, op: 'rising', bars: 3 } : { type, op: 'gt', right: api.defOperand('sma') };
@@ -269,35 +338,64 @@ function defaults(type, parent) {
 }
 function addBrick(type, parent, extra) {
   let id = null;
-  edit(sp => {
-    id = newId(); const b = Object.assign(defaults(type, parent), extra || {}); b.parent = parent || null; sp.bricks[id] = b;
+  edit(g => {
+    id = newId(); const b = Object.assign(defaults(type, parent), extra || {}); b.parent = parent || null; g.bricks[id] = b;
+    if (!parent) g.home[id] = S().spaces[0].id;
     // place it under its parent, right of any siblings; loose ones in view near the top left
-    if (parent) { const sib = kidsOf(parent).filter(k => k !== id && sp.layout[k]), a = anchor(parent, 'out') || { x: PAD, y: TOP };
-      const right = sib.reduce((m, k) => Math.max(m, sp.layout[k].x + (el(k) ? el(k).offsetWidth : 100)), -Infinity);
-      sp.layout[id] = { x: isFinite(right) ? right + GAP_X : a.x - 50, y: (parent === 'space' ? TOP : a.y + GAP_Y) };
-    } else sp.layout[id] = { x: Math.round((-view.x + 40) / view.z), y: Math.round((-view.y + TOP) / view.z) };
+    if (parent) { const sib = kidsOf(parent).filter(k => k !== id && g.layout[k]), a = anchor(parent, 'out') || { x: PAD, y: TOP };
+      const right = sib.reduce((m, k) => Math.max(m, g.layout[k].x + (el(k) ? el(k).offsetWidth : 100)), -Infinity);
+      g.layout[id] = { x: isFinite(right) ? right + GAP_X : a.x - 50, y: (isRoot(parent) ? TOP : a.y + GAP_Y) };
+    } else g.layout[id] = { x: Math.round((-view.x + 40) / view.z), y: Math.round((-view.y + TOP) / view.z) };
   });
   sel = id; draw(); openEd(id); return id;
 }
 function removeBrick(id) {
-  edit(sp => { for (const b of Object.values(sp.bricks)) if (b.parent === id) b.parent = null; delete sp.bricks[id]; delete sp.layout[id]; });
+  edit(g => { for (const b of Object.values(g.bricks)) if (ups(b).includes(id)) setUps(b, ups(b).filter(p => p !== id)); delete g.bricks[id]; delete g.layout[id]; delete g.home[id]; });
   sel = null; closeEd(); draw();
 }
-function cut(id) { edit(sp => { sp.bricks[id].parent = null; }); selWire = null; draw(); }
+// Cut one wire ("child|parent"), or every wire into a brick (just its id).
+function cut(key) {
+  const i = key.indexOf('|'), id = i < 0 ? key : key.slice(0, i), p = i < 0 ? null : key.slice(i + 1);
+  edit(g => { const b = g.bricks[id]; setUps(b, p == null ? [] : ups(b).filter(x => x !== p)); });
+  selWire = null; draw();
+}
+// Wiring into a Buy, Sell or Close that already has a wire adds a second one: it then fires when either is
+// reached. Any other brick has one parent, so the new wire replaces the old.
 function connect(parent, child) {
   const why = canConnect(parent, child); if (why) { api.toast(why); return false; }
-  edit(sp => { sp.bricks[child].parent = parent; }); draw(); return true;
+  const c = B(child), joining = c.type === 'action' && ups(c).length > 0;
+  edit(g => { const b = g.bricks[child]; setUps(b, joining ? ups(b).concat(parent) : [parent]); });
+  if (joining) api.toast(label(c) + ' now fires when any of its ' + ups(B(child)).length + ' wires is reached.');
+  draw(); return true;
+}
+// A new Conditions brick (a new space) to the right of everything, with "Every bar" as its primary.
+function addRoot() {
+  snap();
+  const s = S(); let n = 1; while (s.spaces.some(sp => sp.id === 's' + n)) n++;
+  const sp = { id: 's' + n, title: null, primary: null, bricks: {}, layout: {} }; s.spaces.push(sp);
+  const b = bounds(); W.layout[rootOf(sp)] = { x: Math.round(b.x1 + ROOT_GAP), y: 24 };
+  commit(); sel = rootOf(sp); draw(); fit(); openEd(sel); api.change(true);
+}
+// Removing a Conditions brick leaves its tree in place, loose, so nothing is lost by accident (Undo brings it back).
+function removeRoot(R) {
+  const s = S(); if (s.spaces.length < 2) { api.toast('A strategy needs at least one Conditions brick.'); return; }
+  snap();
+  const k = s.spaces.findIndex(sp => rootOf(sp) === R), keep = s.spaces[k === 0 ? 1 : 0].id;
+  for (const [id, b] of Object.entries(W.bricks)) { if (ups(b).includes(R)) setUps(b, ups(b).filter(p => p !== R)); if (W.home[id] === s.spaces[k].id) W.home[id] = keep; }
+  delete W.layout[R]; s.spaces.splice(k, 1);
+  commit(); sel = null; closeEd(); draw(); api.change(true);
+  api.toast('Removed those conditions. Their bricks are still here, not connected.');
 }
 
 /* ---------- the + menu ---------- */
 function addMenu(pid, anchorEl) {
   closeMenu();
-  const p = pid === 'space' ? null : B(pid), under = p && p.type === 'indicator';
+  const p = isRoot(pid) ? null : B(pid), under = p && p.type === 'indicator';
   const items = under
     ? BRANCH_OPS.map(([k, t]) => [k === 'other' ? 'other' : 'branch', t, k])
-    : [['indicator', 'Indicator'], ['condition', 'Condition'], ['action', 'Buy', 'buy'], ['action', 'Sell', 'sell'], ['action', 'Close position', 'close']].concat(pid === 'space' ? [] : [['other', 'Other']]);
+    : [['indicator', 'Indicator'], ['action', 'Buy', 'buy'], ['action', 'Sell', 'sell'], ['action', 'Close position', 'close']].concat(isRoot(pid) ? [] : [['other', 'Other']]);
   const m = document.createElement('div'); m.className = 'flow-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = `<p>${under ? 'Branch on ' + esc(label(p)) : 'Add under ' + esc(pid === 'space' ? 'the space' : label(p))}</p>` + items.map(([type, t, v], i) => `<button type="button" role="menuitem" data-mk="${i}">${esc(t)}</button>`).join('');
+  m.innerHTML = `<p>${under ? 'Branch on ' + esc(label(p)) : 'Add under ' + esc(isRoot(pid) ? 'these conditions' : label(p))}</p>` + items.map(([type, t], i) => `<button type="button" role="menuitem" data-mk="${i}">${esc(t)}</button>`).join('');
   root.appendChild(m);
   const r = anchorEl.getBoundingClientRect(), R = root.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(R.width - m.offsetWidth - 8, r.left - R.left + r.width / 2 - m.offsetWidth / 2)) + 'px';
@@ -305,7 +403,7 @@ function addMenu(pid, anchorEl) {
   m.querySelector('button').focus();
   m.addEventListener('click', e => {
     const bt = e.target.closest('[data-mk]'); if (!bt) return; const [type, , v] = items[+bt.dataset.mk]; closeMenu();
-    if (type === 'branch') { const d = defaults('branch', pid); d.op = v; if (v === 'rising' || v === 'falling') { delete d.right; d.bars = d.bars || 3; } else if (!d.right) d.right = { kind: 'value', value: 50 }; addBrick('branch', pid, d); }
+    if (type === 'branch') { const d = defaults('branch', pid); d.op = v; if (v === 'rising' || v === 'falling') { delete d.right; d.bars = d.bars || 3; } else { delete d.bars; if (!d.right) d.right = { kind: 'value', value: 50 }; } addBrick('branch', pid, d); }
     else if (type === 'action') addBrick('action', pid, { do: v });
     else addBrick(type, pid);
   });
@@ -343,24 +441,30 @@ function testHTML(b, ops) {
   return h;
 }
 function edHTML(id) {
-  if (id === 'space') {
-    const sp = SP(), s = S(), pr = sp.primary, r = pr && pr.kind === 'range' ? s.ranges.find(x => x.id === pr.id) : null;
+  if (isRoot(id)) {
+    const sp = spaceOf(id), s = S(), pr = sp.primary, r = pr && pr.kind === 'range' ? s.ranges.find(x => x.id === pr.id) : null;
     const opts = [['', 'Every bar']].concat(s.ranges.map((x, i) => ['range:' + x.id, 'Opening range ' + (s.ranges.length > 1 ? (i + 1) + ' ' : '') + '(' + x.start + ', ' + x.minutes + ' min)'])).concat([['newrange', 'New opening range…']]);
-    return `<div class="ed-head"><b>Space</b><button class="btn x" type="button" data-edclose aria-label="Close">×</button></div>
-      <p class="hint">The tree inside is only checked while the space is live. An opening range is live from when it closes until the session ends, and its high, low and middle can be used in any brick.</p>
+    return `<div class="ed-head"><b>Conditions</b><button class="btn x" type="button" data-edclose aria-label="Close">×</button></div>
+      <p class="hint">The tree under it is only checked while these conditions are live. An opening range is live from when it closes until the session ends, and its high, low and middle can be used in any brick.</p>
       <div class="ed-row"><span class="ed-l">Primary</span>${fsel('primary', opts, pr && pr.kind === 'range' ? 'range:' + pr.id : '', 'Primary condition')}</div>
-      ${r ? `<div class="ed-row"><span class="ed-l">Starts</span><input type="time" data-rng="start" value="${esc(r.start)}" aria-label="Range starts at"></div><div class="ed-row"><span class="ed-l">Minutes</span>${`<input type="number" data-rng="minutes" value="${esc(r.minutes)}" min="1" step="1" aria-label="Range length in minutes">`}</div>` : ''}
-      <div class="ed-row"><span class="ed-l">Title</span><input type="text" data-f="title" value="${esc(sp.title || '')}" placeholder="${esc(spaceTitle(sp, s))}" aria-label="Title"></div>`;
+      ${r ? `<div class="ed-row"><span class="ed-l">Starts</span><input type="time" data-rng="start" value="${esc(r.start)}" aria-label="Range starts at"></div><div class="ed-row"><span class="ed-l">Minutes</span><input type="number" data-rng="minutes" value="${esc(r.minutes)}" min="1" step="1" aria-label="Range length in minutes"></div>` : ''}
+      <div class="ed-row"><span class="ed-l">Title</span><input type="text" data-f="title" value="${esc(sp.title || '')}" placeholder="${esc(spaceTitle(sp, s))}" aria-label="Title"></div>
+      ${s.spaces.length > 1 ? '<div class="row-actions" style="padding:8px 0 0"><button class="btn small" type="button" data-delroot>Remove these conditions</button></div>' : ''}`;
   }
   const b = B(id); let h = `<div class="ed-head"><b>${esc(TYPE_NAME[b.type])}</b><button class="btn x" type="button" data-edclose aria-label="Close">×</button></div>`;
   switch (b.type) {
     case 'indicator': h += operandHTML(b.operand, 'operand', 'Value') + '<p class="hint">Add branches under it with +, such as "above 50" and "below 50".</p>'; break;
-    case 'branch': { const p = B(b.parent); h += (p && p.type === 'indicator' ? `<p class="hint">When ${esc(label(p))} is…</p>` : ''); h += testHTML(b, BRANCH_OPS); break; }
     case 'condition': h += operandHTML(b.operand, 'operand', 'When') + testHTML(b, COND_OPS); break;
+    case 'branch': { const p = B(b.parent); h += (p && p.type === 'indicator' ? `<p class="hint">When ${esc(label(p))} is…</p>` : ''); h += testHTML(b, BRANCH_OPS); break; }
     case 'other': h += '<p class="hint">Followed when none of the bricks beside it are true.</p>'; break;
-    case 'action': h += `<div class="ed-row"><span class="ed-l">Do</span>${fsel('do', ACTIONS, b.do, 'Action')}</div><p class="hint">${b.do === 'close' ? 'Closes an open trade at this bar\'s close.' : 'Opens a trade at the next bar\'s open, using the stop, target and size set under Exits and Position size.'}</p>`; break;
+    case 'action': {
+      const n = ups(b).length;
+      h += `<div class="ed-row"><span class="ed-l">Do</span>${fsel('do', ACTIONS, b.do, 'Action')}</div><p class="hint">${b.do === 'close' ? 'Closes an open trade at this bar\'s close.' : 'Opens a trade at the next bar\'s open, using the stop, target and size set under Exits and Position size.'}</p>`;
+      h += `<p class="hint">${n > 1 ? 'Fires when any of its ' + n + ' wires is reached. Click a wire to cut just that one.' : 'Drag wires from more branches into it to fire when any of them is reached.'}</p>`;
+      break;
+    }
   }
-  h += `<div class="row-actions" style="padding:8px 0 0">${b.parent ? '<button class="btn small" type="button" data-disconnect>Disconnect</button>' : ''}<button class="btn small" type="button" data-delbrick>Delete brick</button></div>`;
+  h += `<div class="row-actions" style="padding:8px 0 0">${ups(b).length ? `<button class="btn small" type="button" data-disconnect>Disconnect${ups(b).length > 1 ? ' all' : ''}</button>` : ''}<button class="btn small" type="button" data-delbrick>Delete brick</button></div>`;
   return h;
 }
 function openEd(id) { edFor = id; ed.innerHTML = edHTML(id); ed.hidden = false; root.classList.add('editing'); placeEd(); }
@@ -378,23 +482,23 @@ function setPath(o, p, v) { const ks = keysOf(p); let a = o; for (let i = 0; i <
 let typingSnap = 0;
 function onEdInput(e) {
   const t = e.target; if (!ed.contains(t) || !edFor) return;
-  if (t.dataset.rng) {          // the space's opening range times
+  if (t.dataset.rng) {          // the opening range times of these conditions
     if (e.type !== 'change' && t.type === 'time') return;
-    const sp = SP(), r = S().ranges.find(x => x.id === sp.primary.id); if (!r) return;
-    snap(); r[t.dataset.rng] = t.dataset.rng === 'minutes' ? Math.max(1, +t.value || 1) : t.value; draw(); api.change(true); return;
+    const sp = spaceOf(edFor), r = sp && S().ranges.find(x => x.id === sp.primary.id); if (!r) return;
+    snap(); r[t.dataset.rng] = t.dataset.rng === 'minutes' ? Math.max(1, +t.value || 1) : t.value; draw(); changed(true); return;
   }
   const f = t.dataset.f; if (!f) return;
   if (t.tagName !== 'SELECT' && e.type === 'change') return;   // inputs are handled as they are typed
   if (t.tagName === 'SELECT' && e.type === 'input') return;
   // one undo step per burst of typing
   const now = Date.now(); if (t.tagName === 'SELECT' || now - typingSnap > 1200) snap(); typingSnap = now;
-  if (edFor === 'space') {
-    const sp = SP();
-    if (f === 'title') { sp.title = t.value.trim() || null; draw(); api.change(false); return; }
+  if (isRoot(edFor)) {
+    const sp = spaceOf(edFor);
+    if (f === 'title') { sp.title = t.value.trim() || null; draw(); changed(false); return; }
     if (f === 'primary') {
       if (t.value === 'newrange') { let n = 1; while (S().ranges.some(r => r.id === 'r' + n)) n++; S().ranges.push({ id: 'r' + n, start: '09:30', minutes: 15 }); sp.primary = { kind: 'range', id: 'r' + n }; }
       else sp.primary = t.value ? { kind: 'range', id: t.value.slice(6) } : null;
-      sp.title = null; openEd('space'); draw(); api.change(true); return;
+      sp.title = null; openEd(edFor); draw(); changed(true); return;
     }
   }
   const b = B(edFor);
@@ -407,7 +511,7 @@ function onEdInput(e) {
   }
   else setPath(b, f, t.type === 'number' ? (t.value === '' ? 0 : +t.value) : t.value);
   if (t.tagName === 'SELECT') openEd(edFor);
-  draw(); placeEd(); api.change(false);
+  draw(); placeEd(); changed(false);
 }
 
 /* ---------- clicks ---------- */
@@ -415,6 +519,7 @@ function onClick(e) {
   const t = e.target;
   const add = t.closest('[data-add]'); if (add) { e.stopPropagation(); return addMenu(add.dataset.add, add); }
   const bt = t.closest('button');
+  if (bt && bt.dataset.newroot != null) { closeMenu(); return addRoot(); }
   if (bt && bt.dataset.new) { closeMenu(); return addBrick(bt.dataset.new, null); }
   if (bt && bt.dataset.undo != null) return restore(undo, redo);
   if (bt && bt.dataset.redo != null) return restore(redo, undo);
@@ -423,6 +528,7 @@ function onClick(e) {
   if (bt && bt.dataset.zoom) return zoomAt(+bt.dataset.zoom > 0 ? 1.2 : 1 / 1.2, vp.clientWidth / 2, vp.clientHeight / 2);
   if (bt && bt.dataset.edclose != null) return closeEd();
   if (bt && bt.dataset.delbrick != null) return removeBrick(edFor);
+  if (bt && bt.dataset.delroot != null) return removeRoot(edFor);
   if (bt && bt.dataset.disconnect != null) { const id = edFor; cut(id); openEd(id); return; }
   const cutG = t.closest && t.closest('[data-cut]'); if (cutG) return cut(cutG.dataset.cut);
 }
@@ -448,14 +554,15 @@ function onDown(e) {
     if (touch) gest.timer = setTimeout(() => { if (gest && gest.type === 'press') { startDrag(gest); navigator.vibrate && navigator.vibrate(10); } }, 300);
     return;
   }
-  // empty space: pan
+  // empty canvas: pan
   if (selWire || sel) { selWire = null; sel = null; closeEd(); draw(); }
   gest = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
   vp.classList.add('panning');
 }
 function startDrag(g) {
   if (g.timer) clearTimeout(g.timer);
-  const sp = SP(), ids = g.id === 'space' ? ['space'].concat(Object.keys(sp.bricks).filter(k => !isLoose(k))) : g.alt ? [g.id] : Object.keys(sp.bricks).filter(k => isUnder(k, g.id));
+  // a Conditions brick carries its whole tree; Alt-drag moves one brick alone
+  const ids = isRoot(g.id) ? [g.id].concat(Object.keys(W.bricks).filter(k => rootsOf(k).has(g.id))) : g.alt ? [g.id] : Object.keys(W.bricks).filter(k => isUnder(k, g.id));
   snap();
   g.type = 'drag'; g.ids = ids; g.orig = Object.fromEntries(ids.map(k => [k, Object.assign({}, pos(k))]));
   ids.forEach(k => { const n = el(k); if (n) n.classList.add('dragging'); });
@@ -478,11 +585,11 @@ function onMove(e) {
     startDrag(g);
   }
   if (g.type === 'drag') {
-    const p = toStage(e.clientX, e.clientY), dx = p.x - g.start.x, dy = p.y - g.start.y, sp = SP();
-    g.ids.forEach(k => { const o = g.orig[k], v = { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }; if (k === 'space') sp.layout.space = v; else sp.layout[k] = v; });
+    const p = toStage(e.clientX, e.clientY), dx = p.x - g.start.x, dy = p.y - g.start.y;
+    g.ids.forEach(k => { const o = g.orig[k]; W.layout[k] = { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }; });
     place(); g.moved = true;
     // a loose brick dropped near an output dot will connect there
-    if (!B(g.id) || B(g.id).parent == null) hiliteTarget(nearPort(g.id));
+    if (B(g.id) && !ups(B(g.id)).length) hiliteTarget(nearPort(g.id));
     return;
   }
   if (g.type === 'wire') {
@@ -494,7 +601,7 @@ function onMove(e) {
 function hiliteTarget(id, kind = 'ok') { stage.querySelectorAll('.target').forEach(n => n.classList.remove('target', 'bad')); if (id) { const n = el(id); if (n) n.classList.add('target', ...(kind === 'bad' ? ['bad'] : [])); } }
 function nearPort(id) {
   const me = anchor(id, 'in'); if (!me) return null; let best = null, bd = 36;
-  [['space']].concat(Object.keys(SP().bricks).map(k => [k])).forEach(([k]) => { if (k === id || (k !== 'space' && B(k).type === 'action') || (k !== 'space' && isUnder(k, id))) return; const a = anchor(k, 'out'); if (!a) return; const d = Math.hypot(a.x - me.x, a.y - me.y); if (d < bd && !canConnect(k, id)) { bd = d; best = k; } });
+  roots().concat(Object.keys(W.bricks)).forEach(k => { if (k === id || (!isRoot(k) && B(k).type === 'action') || (!isRoot(k) && isUnder(k, id))) return; const a = anchor(k, 'out'); if (!a) return; const d = Math.hypot(a.x - me.x, a.y - me.y); if (d < bd && !canConnect(k, id)) { bd = d; best = k; } });
   return best;
 }
 function onUp(e) {
@@ -509,8 +616,8 @@ function onUp(e) {
   if (g.type === 'drag') {
     stage.querySelectorAll('.dragging').forEach(n => n.classList.remove('dragging'));
     const b = B(g.id);
-    if (b && b.parent == null) { const t = nearPort(g.id); if (t) { b.parent = t; if (autoTidy()) tidy(); } }
-    draw(); api.change(false); return;
+    if (b && !ups(b).length) { const t = nearPort(g.id); if (t) { b.parent = t; if (autoTidy()) tidy(); } }
+    draw(); changed(false); return;
   }
   if (g.type === 'wire') {
     drawWires();
@@ -541,9 +648,9 @@ function onKey(e) {
   if (t.matches && t.matches('.brick,.space-top')) {
     const id = t.dataset.id;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel = id; draw(); openEd(id); return; }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && id !== 'space') { e.preventDefault(); return removeBrick(id); }
+    if ((e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return isRoot(id) ? removeRoot(id) : removeBrick(id); }
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (d) { e.preventDefault(); const step = e.shiftKey ? 40 : 10; snap(); const p = Object.assign({}, pos(id)); p.x += d[0] * step; p.y += d[1] * step; if (id === 'space') SP().layout.space = p; else SP().layout[id] = p; place(); el(id).focus(); api.change(false); return; }
+    if (d) { e.preventDefault(); const step = e.shiftKey ? 40 : 10; snap(); const p = Object.assign({}, pos(id)); p.x += d[0] * step; p.y += d[1] * step; W.layout[id] = p; place(); el(id).focus(); changed(false); return; }
     if (e.key === '+' || e.key === '=') { const a = t.querySelector('[data-add]'); if (a) { e.preventDefault(); addMenu(id, a); } }
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selWire) { e.preventDefault(); cut(selWire); }
@@ -551,8 +658,12 @@ function onKey(e) {
 
 /* ---------- after each run: how often each brick was reached ---------- */
 function setCounts(flow) {
-  if (!api || !SP()) return;
-  counts = flow ? { hits: flow.hits || {}, trades: flow.trades || {}, conflicts: flow.conflicts || 0, live: (flow.live || {})[SP().id] || 0 } : null;
+  if (!api || !S()) return;
+  if (flow) {
+    const hits = {}, trades = {};
+    for (const sp of S().spaces) { Object.assign(hits, (flow.hits || {})[sp.id] || {}); Object.assign(trades, (flow.trades || {})[sp.id] || {}); }
+    counts = { hits, trades, conflicts: flow.conflicts || 0, live: flow.live || {} };
+  } else counts = null;
   const keep = document.activeElement && document.activeElement.closest && document.activeElement.closest('.brick,.space-top');
   const kid = keep && keep.dataset.id;
   draw();
