@@ -204,6 +204,8 @@ function render() {
 }
 function redraw() { if (!api || !S()) return; if (stale()) return render(); if (!root.offsetParent) { pendingRender = true; return; } draw(); placeEd(); }
 function shown() { if (pendingRender) requestAnimationFrame(render); }
+// Lay the space out now, if it is on the page, so its height can be measured (see pinSum in app.js).
+function sizeNow() { if (!root || !root.offsetParent) return; if (pendingRender) render(); else fit(); }
 function reset() { undo = []; redo = []; sel = null; selWire = null; closeEd(); closeMenu(); }
 
 function brickHTML(id, b) {
@@ -793,5 +795,5 @@ function setCounts(flow) {
   placeEd();
 }
 
-window.Flow = { mount, render, redraw, shown, reset, setCounts, label, paths, opText, spaceTitle };
+window.Flow = { mount, render, redraw, shown, sizeNow, reset, setCounts, label, paths, opText, spaceTitle };
 })();
