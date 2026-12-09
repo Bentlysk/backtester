@@ -540,6 +540,7 @@ function renderSumBar(r, err) {
     <span class="sb-k">${plural(st.trades, 'trade')}</span>${st.trades ? `<span class="sb-k">${fmtPct(st.winRate)} win rate</span><span class="sb-k">PF ${fmtNum(st.profitFactor)}</span><span class="sb-k">Max DD ${fmtPct(-st.maxDDPct)}</span>` : ''}
     ${r.warnings.length ? `<span class="sb-warn">${plural(r.warnings.length, 'warning')}</span>` : ''}
     <button class="btn small primary" type="button" data-toresults>See results</button>`;
+  if (bar.style.position !== 'fixed') pinSum();
 }
 function tzFmt(sec, opts) { return new Date(sec * 1000).toLocaleString('en-GB', Object.assign({ timeZone: STRAT.session.tz, hour12: false }, opts)); }
 const fmtWhen = sec => tzFmt(sec, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -953,6 +954,7 @@ function showView(v, push = true, tab) {
   if (v === 'home') { renderHome(); if (USER && push) refreshLists(); }
   if (v === 'work' && TAB === 'strategy' && window.Flow) Flow.shown();
   if (v === 'work' && TAB === 'settings') requestAnimationFrame(packCards);
+  pinSum();
   scrollTo(0, 0);
 }
 const showTab = (t, push = true) => showView('work', push, t);
@@ -962,6 +964,19 @@ function slideTabs() {
   nav.style.setProperty('--tx', b.offsetLeft + 'px'); nav.style.setProperty('--tw', b.offsetWidth + 'px');
   if (!nav.classList.contains('ready')) requestAnimationFrame(() => nav.classList.add('ready'));
 }
+// On Trade settings the results pill stays exactly where it sits on the Strategy page: lay the Strategy
+// page out for a moment (it is never painted), measure the pill there, and pin it to that spot.
+function pinSum() {
+  const bar = $('#sumBar'), de = document.documentElement; if (!bar) return;
+  bar.style.position = bar.style.top = bar.style.bottom = bar.style.left = bar.style.margin = bar.style.transform = '';
+  if (VIEW !== 'work' || TAB !== 'settings') return;
+  de.classList.remove('tab-settings'); if (window.Flow && Flow.sizeNow) Flow.sizeNow();
+  bar.style.position = 'static'; const r = bar.getBoundingClientRect(), y = r.top + scrollY, h = r.height;
+  de.classList.add('tab-settings');
+  if (!h) { bar.style.position = ''; return; }
+  Object.assign(bar.style, { position: 'fixed', bottom: 'auto', top: Math.round(Math.min(y, innerHeight - 12 - h)) + 'px', left: '50%', margin: '0', transform: 'translateX(-50%)' });
+}
+addEventListener('resize', () => requestAnimationFrame(pinSum));
 addEventListener('resize', slideTabs); if (document.fonts) document.fonts.ready.then(slideTabs);
 addEventListener('popstate', () => { const h = location.hash; showView(hashTab(h) ? 'work' : 'home', false, hashTab(h) || 'strategy'); });
 document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
