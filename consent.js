@@ -81,6 +81,9 @@ const CAFFEINE_GA_ID = 'G-TQ1GN0ZRTF';
     const t = e.target.closest && e.target.closest('[data-cookie-settings]'); if (!t) return;
     e.preventDefault();
     if (!ID) return;
+    // Opened from inside a pop-up (the landing page's About): close it first, because a modal
+    // pop-up sits in the browser's top layer, above the banner, and blocks clicks to it.
+    const dlg = t.closest('dialog[open]'); if (dlg) dlg.close();
     if (banner) return banner.querySelector('.ck-yes').focus();
     show(); banner.querySelector(get() === 'yes' ? '.ck-no' : '.ck-yes').focus();
   });

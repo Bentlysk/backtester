@@ -81,6 +81,20 @@
   <p>Questions, removal requests or complaints: <a href="mailto:brwboyd@outlook.com">brwboyd@outlook.com</a></p>
   <p>See also the <a href="privacy.html">Privacy Policy</a>.</p>
 </main>
+<script>
+// The back link returns to wherever the visitor came from on this site (the landing page,
+// the backtester, or the other legal page), not always to the backtester.
+(function () {
+  const a = document.querySelector('.back'); let r = null;
+  try { r = document.referrer && new URL(document.referrer); } catch (e) {}
+  if (!r || r.origin !== location.origin || r.href.split('#')[0] === location.href.split('#')[0]) return;
+  const inApp = /^\/backtester\/(index\.html)?$/.test(r.pathname);
+  a.textContent = inApp ? '← Back to the backtester' : r.pathname.startsWith('/backtester/') ? '← Back' : '← Back to Caffeine';
+  a.href = r.href;
+  // Same tab: step back so the page returns as it was. New tab: there is no history, so follow the link.
+  a.addEventListener('click', e => { if (history.length > 1) { e.preventDefault(); history.back(); } });
+})();
+</script>
 <script src="consent.js"></script>
 </body>
 </html>
