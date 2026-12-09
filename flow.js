@@ -174,7 +174,7 @@ function mount(el, a) {
         <button class="btn small" type="button" data-undo title="Undo (Ctrl+Z)">Undo</button>
         <button class="btn small" type="button" data-redo title="Redo (Ctrl+Shift+Z)">Redo</button>
         <button class="btn small" type="button" data-tidy title="Lay the trees out neatly">Tidy</button>
-        <button class="btn small" type="button" data-clear title="Remove every brick and extra Conditions brick (Undo brings them back)">Clear</button>
+        <button class="btn small clear" type="button" data-clear title="Remove every brick and extra Conditions brick (Undo brings them back)">Clear</button>
       </div>
     </div>
     <div class="space" tabindex="-1"><div class="stage"><svg class="wires" aria-hidden="true"></svg></div></div>
@@ -590,7 +590,12 @@ function onClick(e) {
   if (bt && bt.dataset.undo != null) return restore(undo, redo);
   if (bt && bt.dataset.redo != null) return restore(redo, undo);
   if (bt && bt.dataset.tidy != null) { edit(() => {}, { tidy: true }); return; }
-  if (bt && bt.dataset.clear != null) return clearAll();
+  // Clear asks once: the first press arms it ("Clear all?"), a second press within 3 seconds clears.
+  if (bt && bt.dataset.clear != null) {
+    if (!bt.classList.contains('armed')) { bt.classList.add('armed'); bt.textContent = 'Clear all?'; clearTimeout(bt._t);
+      bt._t = setTimeout(() => { bt.classList.remove('armed'); bt.textContent = 'Clear'; }, 3000); return; }
+    clearTimeout(bt._t); bt.classList.remove('armed'); bt.textContent = 'Clear'; return clearAll();
+  }
   if (bt && bt.dataset.edclose != null) return closeEd();
   if (bt && bt.dataset.delbrick != null) return removeBrick(edFor);
   if (bt && bt.dataset.delroot != null) return removeRoot(edFor);

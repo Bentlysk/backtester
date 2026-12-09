@@ -21,9 +21,13 @@
   --line:light-dark(#e4e4e0,#2a2a2e);--panel:light-dark(#f3f3f0,#161618);--field:var(--bg);
   --up:light-dark(#2f7a57,#5fbf8f);--down:light-dark(#c4383c,#f0555a);
   /* 60/30/10: background 60%, panels and ink 30%, nitrogen blue (the N atom in CPK colours) 10% */
-  --accent:light-dark(#3050f8,#7b93ff);--on-accent:light-dark(#fff,#0b1033);--accent-soft:color-mix(in srgb,var(--accent) 12%,transparent)}
+  --accent:light-dark(#3050f8,#7b93ff);--on-accent:light-dark(#fff,#0b1033);--accent-soft:color-mix(in srgb,var(--accent) 12%,transparent);
+  --on-signal:light-dark(#fff,#0f0f10);--bad-line:light-dark(#f0c4c5,#5a2427);--warn:light-dark(#d39a0c,#f2c14e);
+  /* the near-black of the page curtain and the grow-to-cover fill, tinted toward the blue */
+  --night:#07080b;--scrim:rgb(7 8 11 / .35);--scrim-strong:rgb(7 8 11 / .45);--shadow:rgb(7 8 11 / .18)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+html{overflow-x:clip}
 body{margin:0;display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);font:15px/1.5 Geist,ui-sans-serif,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 h1,h2{font-weight:500;margin:0;line-height:1.3;text-wrap:balance}
 h1,h2{font-size:15px}
@@ -36,9 +40,9 @@ a:hover{border-color:currentColor}
 
 /* Arriving from the landing page's sign-in, the screen is black; fade it out the same way the landing page does. */
 #curtain{display:none}
-.leave #curtain{display:block;position:fixed;inset:0;z-index:20;background:#000;pointer-events:none;animation:leave .35s ease-in forwards}
+.leave #curtain{display:block;position:fixed;inset:0;z-index:20;background:var(--night);pointer-events:none;animation:leave .35s ease-in forwards}
 @keyframes leave{from{opacity:0}}
-.arrive #curtain{display:block;position:fixed;inset:0;z-index:20;background:#000;pointer-events:none;animation:curtain .9s cubic-bezier(.45,0,.25,1) .05s forwards}
+.arrive #curtain{display:block;position:fixed;inset:0;z-index:20;background:var(--night);pointer-events:none;animation:curtain .9s cubic-bezier(.45,0,.25,1) .05s forwards}
 @keyframes curtain{to{opacity:0;visibility:hidden}}
 
 .top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:clamp(18px,3vw,32px) clamp(18px,3vw,32px) 16px;border-bottom:1px solid var(--line)}
@@ -51,10 +55,10 @@ a:hover{border-color:currentColor}
 .btn{min-height:40px;padding:8px 18px;border:1px solid var(--line);background:none;color:var(--ink);border-radius:999px;white-space:nowrap;transition:border-color .2s,transform .15s,background-color .2s}
 .btn:hover{border-color:var(--mute)}
 .btn:active{transform:scale(.97)}
-.btn:disabled{opacity:.5;cursor:default}
+.btn:disabled,.btn.primary:disabled{background:var(--panel);border-color:var(--line);color:var(--mute);cursor:not-allowed;filter:none}
 .btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:500}
 .btn.primary:hover{border-color:var(--accent);filter:brightness(1.08)}
-.btn.primary.danger{background:var(--down);border-color:var(--down);color:#fff}
+.btn.primary.danger{background:var(--down);border-color:var(--down);color:var(--on-signal)}
 .btn.small{min-height:34px;padding:4px 14px;font-size:13px}
 .btn.link{border:0;border-radius:0;background:none;color:var(--ink);padding:0;min-height:34px;border-bottom:1px solid transparent}
 .btn.link:hover{border-color:currentColor}
@@ -63,7 +67,7 @@ a:hover{border-color:currentColor}
 .btn.x:hover{color:var(--ink)}
 
 .grid{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:0;align-items:start}
-.builder{background:var(--panel);border-right:1px solid var(--line);padding-top:0!important;padding:8px clamp(16px,2vw,32px) 40px;max-height:100vh;overflow:auto;position:sticky;top:0}
+.builder{background:var(--panel);border-right:1px solid var(--line);padding-top:0!important;padding:8px clamp(16px,2vw,32px) 40px;max-height:100vh;overflow:auto}
 .results{padding:24px clamp(18px,3vw,32px) 40px}
 
 details.sec{border-bottom:1px solid var(--line);padding:6px 0}
@@ -77,8 +81,8 @@ details.sec[open]>summary::after{content:"–"}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
 label.f.span2{grid-column:span 2}
 input[type=number],input[type=text],input[type=email],input[type=password],input[type=time],input[type=date],select,textarea{min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font-size:16px;width:100%;outline:none;transition:border-color .2s}
-input:focus,select:focus,textarea:focus{border-color:var(--mute)}
-input:disabled{opacity:.5}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input:disabled,select:disabled{background:var(--panel);color:var(--mute);cursor:not-allowed}
 input[type=number]{font-variant-numeric:tabular-nums}
 textarea{min-height:140px;font:13px/1.45 ui-monospace,"Geist Mono",Menlo,monospace}
 input[type=checkbox]{accent-color:var(--accent)}
@@ -155,7 +159,7 @@ tbody tr.sel{background:var(--accent-soft)}
 
 /* Pop-ups: same card, backdrop and animation as the landing page's Login and About pop-ups. */
 dialog{width:min(92vw,460px);max-height:min(86vh,640px);margin:auto;padding:0;border:0;background:none;color:var(--ink);overflow:visible}
-dialog::backdrop{background:rgba(0,0,0,.35);backdrop-filter:blur(2px)}
+dialog::backdrop{background:var(--scrim);backdrop-filter:blur(2px)}
 /* Opening and closing animations live in popgrow.js: each pop-up grows out of the button that opened it. */
 dialog .card{position:relative;padding:28px;border:1px solid var(--line);border-radius:14px;background:var(--bg);max-height:min(86vh,640px);overflow:auto}
 dialog form{display:flex;flex-direction:column;gap:12px}
@@ -167,7 +171,7 @@ dialog #authGo{margin-top:4px}
 .dlg-msg{margin:10px 0 0;padding:14px 18px;font-size:14px;display:flex;gap:10px;align-items:baseline;border:1px solid var(--line);border-radius:14px;background:var(--bg);animation:drop .32s cubic-bezier(.2,1.4,.4,1)}
 .dlg-msg:empty{display:none}
 .dlg-msg::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:currentColor;transform:translateY(-1px)}
-.dlg-msg.bad{color:var(--down);border-color:light-dark(#f0c4c5,#5a2427)}.dlg-msg.good{color:var(--ink)}
+.dlg-msg.bad{color:var(--down);border-color:var(--bad-line)}.dlg-msg.good{color:var(--ink)}
 @keyframes drop{from{opacity:0;transform:translateY(-14px) scale(.96)}}
 .btn.nope{animation:nope .55s cubic-bezier(.36,.07,.19,.97)}
 @keyframes nope{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(5px)}30%,50%,70%{transform:translateX(-10px) rotate(-1deg)}40%,60%{transform:translateX(10px) rotate(1deg)}}
@@ -179,6 +183,10 @@ dialog #authGo{margin-top:4px}
 .flow{grid-column:1/-1;position:relative;padding:16px clamp(18px,3vw,32px) 8px;border-bottom:1px solid var(--line)}
 .flow-head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:10px}
 .flow-tray,.flow-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+/* Clear stands apart from Undo, Redo and Tidy, and turns red while it waits for the second press. */
+.flow-tools .clear{margin-left:14px}
+.flow-tools .clear.armed{border-color:var(--down);color:var(--down)}
+.view-work:not(.tab-settings):not(.tab-results) #builder{display:none}
 .flow-lbl{font-size:13px;color:var(--mute);margin-right:2px}
 .flow-tools .zbtn{width:34px;padding:0;font-size:16px}
 .space{position:relative;height:340px;--dot:color-mix(in srgb,var(--ink) 16%,transparent);background-image:radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px);background-size:41.57px 72px;background-position:0 24px,0 48px,20.78px 12px,20.78px 60px;border:1.5px solid var(--ink);border-radius:clamp(28px,4vw,56px);overflow:hidden;background-color:var(--bg);touch-action:pan-y;user-select:none;-webkit-user-select:none;outline:none}
@@ -207,8 +215,8 @@ dialog #authGo{margin-top:4px}
 .brick.indicator{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));font-weight:500}
 .brick.branch,.brick.other{border-radius:999px;background:var(--bg)}
 .brick.other{color:var(--mute)}
-.brick.act-buy{background:var(--up);border-color:var(--up);color:light-dark(#fff,#0f0f10);font-weight:500}
-.brick.act-sell{background:var(--down);border-color:var(--down);color:light-dark(#fff,#0f0f10);font-weight:500}
+.brick.act-buy{background:var(--up);border-color:var(--up);color:var(--on-signal);font-weight:500}
+.brick.act-sell{background:var(--down);border-color:var(--down);color:var(--on-signal);font-weight:500}
 .brick.act-close{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:500}
 .brick.act-buy .bk-n,.brick.act-sell .bk-n{color:inherit;opacity:.8}.brick.act-close .bk-n{color:var(--bg);opacity:.75}
 .space-top{background:none;border:0;box-shadow:none;font-size:15px;font-weight:500;padding:6px 14px;min-height:34px}
@@ -243,14 +251,14 @@ dialog #authGo{margin-top:4px}
 /* ---------- two pages: Strategy (flowchart + settings) and Results ---------- */
 .tabs{display:none;position:relative;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px}
 .view-work .tabs{display:flex}
-.tabs::before{content:'';position:absolute;top:3px;bottom:3px;left:0;width:var(--tw,0);transform:translateX(var(--tx,0));border-radius:999px;background:var(--ink)}
-.tabs.ready::before{transition:transform .5s cubic-bezier(.45,0,.25,1),width .5s cubic-bezier(.45,0,.25,1)}
+/* The dark highlight covers the strip and is clipped down to the current tab, so moving it animates clip-path, not width. */
+.tabs::before{content:'';position:absolute;inset:3px 0;border-radius:999px;background:var(--ink);clip-path:inset(0 calc(100% - var(--tx,0px) - var(--tw,0px)) 0 var(--tx,0px) round 999px)}
+.tabs.ready::before{transition:clip-path .5s cubic-bezier(.45,0,.25,1)}
 .tabs button{position:relative;border:0;background:none;border-radius:999px;min-height:32px;padding:4px 16px;font-size:14px;color:var(--mute);transition:color .35s cubic-bezier(.45,0,.25,1)}
 .tabs button:hover{color:var(--ink)}
 .tabs button[aria-current=page]{color:var(--bg)}
 .view-work .grid{grid-template-columns:minmax(0,1fr)}
 .view-work .builder{position:static;max-height:none;overflow:visible;border-right:0;background:none;padding:8px clamp(18px,3vw,32px) 96px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));grid-auto-rows:4px;grid-auto-flow:row dense;column-gap:clamp(16px,2vw,24px);align-items:start}
-.view-work .builder>.savebar{grid-column:1/-1;margin-bottom:2px;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px)}
 .view-work .builder>details.sec{display:block;min-width:0;border:1px solid var(--line);border-radius:14px;padding:4px 16px;margin:0;background:var(--panel)}
 .view-work:not(.tab-results) #results{display:none}
 /* Strategy shows the flowchart with the save bar above it; Trade settings shows the settings cards */
@@ -304,10 +312,11 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
 .row.folder .ic{color:var(--ink)}
 .row .nm{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;text-align:left;min-height:32px}
 .row .meta{flex:0 1 auto;margin-left:auto;padding-right:4px;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%;font-variant-numeric:tabular-nums}
-.row .acts{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:flex;gap:2px;padding-left:10px;background:var(--bg);box-shadow:-14px 0 12px var(--bg);border-radius:8px;opacity:0;pointer-events:none;transition:opacity .12s}
+.row .acts{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:flex;gap:2px;padding-left:10px;background:var(--bg);box-shadow:-14px 0 12px var(--bg);border-radius:8px;transition:opacity .12s}
+.js .row .acts{opacity:0;pointer-events:none}
 .row .acts:empty{display:none}
-.row:hover .acts,.row:has(:focus-visible) .acts{opacity:1;pointer-events:auto}
-@media(hover:none){.row .acts{position:static;transform:none;opacity:1;pointer-events:auto;background:none;box-shadow:none;padding:0;margin-left:auto}.row .meta{display:none}}
+.js .row:hover .acts,.js .row:has(:focus-visible) .acts{opacity:1;pointer-events:auto}
+@media(hover:none){.js .row .acts,.row .acts{position:static;transform:none;opacity:1;pointer-events:auto;background:none;box-shadow:none;padding:0;margin-left:auto}.row .meta{display:none}}
 .ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:var(--mute);border-radius:8px;padding:0}
 .ib:hover{color:var(--accent);background:var(--accent-soft)}
 .ib[data-armed]{width:auto;padding:0 10px;font-size:12px;color:var(--down);white-space:nowrap}
@@ -318,14 +327,14 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
 .dest{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-height:50vh;overflow:auto}
 .dest button{width:100%;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:0;background:none;border-radius:10px;text-align:left}
 .dest button:hover{background:var(--accent-soft)}
-.dest button:disabled{opacity:.4;cursor:default;background:none}
+.dest button:disabled{color:var(--mute);cursor:not-allowed;background:none}
 .dest .ic{width:18px;height:18px;color:var(--mute);flex:none}
 
 /* first-visit tour */
 .tour{position:fixed;inset:0;z-index:30}
 .tour[hidden]{display:none}
-.tour-hole{position:fixed;border-radius:14px;box-shadow:0 0 0 2px var(--accent),0 0 0 200vmax rgba(0,0,0,.45);pointer-events:none}
-.tour-card{position:fixed;width:min(360px,calc(100vw - 32px));padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 12px 40px rgba(0,0,0,.18)}
+.tour-hole{position:fixed;border-radius:14px;box-shadow:0 0 0 2px var(--accent),0 0 0 200vmax var(--scrim-strong);pointer-events:none}
+.tour-card{position:fixed;width:min(360px,calc(100% - 32px));padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 12px 40px var(--shadow)}
 .tour-card h2{font-size:17px;margin-bottom:6px}
 .tour-card p{margin:0;font-size:14px;color:var(--ink)}
 .tour-card .tour-step{font-size:12px;color:var(--accent);font-weight:500;margin-bottom:8px;font-variant-numeric:tabular-nums}
@@ -338,8 +347,8 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
 .quota .q-top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px}
 .quota .q-n{color:var(--ink);font-variant-numeric:tabular-nums}
 .quota .q-bar{height:6px;border-radius:999px;background:color-mix(in srgb,var(--line) 70%,transparent);overflow:hidden}
-.quota .q-bar i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .4s cubic-bezier(.2,.8,.2,1)}
-.quota.mid .q-bar i{background:light-dark(#d39a0c,#f2c14e)}
+.quota .q-bar i{display:block;height:100%;border-radius:inherit;background:var(--accent);transform-origin:left;transition:transform .4s cubic-bezier(.2,.8,.2,1)}
+.quota.mid .q-bar i{background:var(--warn)}
 .quota.high .q-bar i{background:var(--down)}
 .quota .q-msg{margin:6px 0 0;color:var(--down)}
 @media(max-width:600px){.quota{padding:10px 16px 2px}}
@@ -351,8 +360,10 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
 .pill input{position:absolute;opacity:0;pointer-events:none}
 .pill:has(input:checked){background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .pill:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
-.scards{display:flex;flex-direction:column;gap:10px;padding:12px}
-.scard{border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:12px 14px}
+/* One layer only: the strategies sit straight on the Statistics panel, divided by hairlines. */
+.scards{display:flex;flex-direction:column;gap:0;padding:4px 20px 12px}
+.scard{padding:12px 0}
+.scard+.scard{border-top:1px solid var(--line)}
 .scard-h .nm{font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;text-align:left;min-height:0}
 .spark{height:36px;margin:8px 0 6px}
 .spark svg{width:100%;height:100%;display:block}
@@ -361,8 +372,11 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
 .sdl dt{color:var(--mute)}
 .sdl dd{margin:0;font-weight:500}
 /* save bar at the top of the rules */
-.savebar{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;min-height:60px;padding:10px 0;background:var(--panel);border-bottom:1px solid var(--line)}
-.save-state{font-size:13px;color:var(--mute);flex:1}
+/* The save state sits in the header beside the page tabs, so the flowchart starts higher. */
+.savebar{display:none;align-items:center;gap:10px}
+.view-work .top .savebar{display:flex}
+#dataPick b{font-weight:500}
+.save-state{font-size:13px;color:var(--mute)}
 .save-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--mute)}
 .save-dot.saved{background:var(--up)}.save-dot.new{background:var(--accent)}.save-dot.err{background:var(--down)}
 .save-dot.saving,.save-dot.dirty{background:var(--accent);animation:blink 1s ease-in-out infinite alternate}
@@ -407,15 +421,15 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
 .rules-l li>span:first-child{color:var(--mute);flex:none;width:64px}
 .rules-l li.none{color:var(--mute)}
 /* opening the backtester from a pop-up: the button turns black and grows over the screen, then fades, as on the landing page */
-.fill{position:fixed;background:#000;border-radius:999px;pointer-events:none;opacity:0;z-index:40}
-.fill.on{opacity:1;transition:left .6s cubic-bezier(.7,0,.2,1),top .6s cubic-bezier(.7,0,.2,1),width .6s cubic-bezier(.7,0,.2,1),height .6s cubic-bezier(.7,0,.2,1),border-radius .6s cubic-bezier(.7,0,.2,1)}
+.fill{position:fixed;inset:0;background:var(--night);pointer-events:none;opacity:0;z-index:40}
+.fill.on{opacity:1;transition:clip-path .6s cubic-bezier(.7,0,.2,1)}
 .fill.out{opacity:0;transition:opacity .9s cubic-bezier(.45,0,.25,1) .05s}
 /* about pop-up, as on the landing page */
 #aboutDlg p{margin:10px 0 0;color:var(--mute);font-size:15px}
 #aboutDlg h3{font-size:13px;font-weight:500;color:var(--mute);margin:20px 0 0;text-transform:uppercase;letter-spacing:.06em}
 #aboutDlg .links{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;font-size:14px}
 #aboutDlg .links a{color:var(--accent);border-color:transparent}#aboutDlg .links a:hover{border-color:currentColor}
-@media(max-width:1180px){.home{grid-template-columns:repeat(2,minmax(0,1fr))}.stats-box{grid-column:1/-1}.scards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}}
+@media(max-width:1180px){.home{grid-template-columns:repeat(2,minmax(0,1fr))}.stats-box{grid-column:1/-1}.scards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));column-gap:24px}.scard+.scard{border-top:0}}
 @media(max-width:900px){.home{grid-template-columns:minmax(0,1fr)}.box{min-height:0}}
 @media(max-width:700px){.view-home .acct{flex-basis:100%;margin-left:0;gap:12px 16px}.view-home .acct #openWork{order:9;flex-basis:100%;margin-block:4px 0;min-height:44px}}
 @media(max-width:600px){.box-head{padding:14px 12px 10px 16px}.tree{padding:6px 4px 10px}.tree ul{padding-left:16px}.tree ul::before{left:12px}}
@@ -432,23 +446,24 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
   .acct{gap:16px}
   dialog .card{padding:24px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}.leave #curtain{display:block;position:fixed;inset:0;z-index:20;background:#000;pointer-events:none;animation:leave .35s ease-in forwards}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}.leave #curtain{display:block;position:fixed;inset:0;z-index:20;background:var(--night);pointer-events:none;animation:leave .35s ease-in forwards}
 @keyframes leave{from{opacity:0}}
 .arrive #curtain{animation-duration:.4s!important}}
 </style>
-<script>document.documentElement.classList.add(/^#(backtest|settings|results)$/.test(location.hash)?'view-work':'view-home');if(location.hash==='#results')document.documentElement.classList.add('tab-results');if(location.hash==='#settings')document.documentElement.classList.add('tab-settings');try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
+<script>document.documentElement.classList.add('js');document.documentElement.classList.add(/^#(backtest|settings|results)$/.test(location.hash)?'view-work':'view-home');if(location.hash==='#results')document.documentElement.classList.add('tab-results');if(location.hash==='#settings')document.documentElement.classList.add('tab-settings');try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
 </head>
 <body>
 <div id="curtain" aria-hidden="true"></div>
 <header class="top">
   <h1><a href="./" id="homeLink" title="Your home">Caffeine</a><span class="crumb" id="crumb" aria-hidden="true">Backtester</span></h1>
   <nav class="tabs" id="workTabs" aria-label="Backtester pages"><button type="button" data-tab="strategy">Strategy</button><button type="button" data-tab="settings">Trade settings</button><button type="button" data-tab="results">Results</button></nav>
+  <div class="savebar" id="saveBar"></div>
   <div class="data">
-    <span class="chip" id="dataChip">Loading sample data…</span>
+    <button class="btn" id="dataPick" type="button" aria-haspopup="dialog">Choose price data</button>
     <label class="chip">From <input type="date" id="from" style="width:auto;min-height:36px"></label>
     <label class="chip">To <input type="date" id="to" style="width:auto;min-height:36px"></label>
     <label class="chip">Bars <select id="tf" style="width:auto;min-height:36px"></select></label>
-    <button class="btn" id="dataPick" type="button" aria-haspopup="dialog">Choose price data</button>
+    <span class="chip" id="dataChip">Loading sample data…</span>
     <input type="file" id="file" accept=".csv,text/csv,.txt" hidden>
   </div>
   <div class="acct" id="acct"></div>
