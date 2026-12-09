@@ -42,7 +42,7 @@ a:hover{border-color:currentColor}
 @keyframes curtain{to{opacity:0;visibility:hidden}}
 
 .top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:clamp(18px,3vw,32px) clamp(18px,3vw,32px) 16px;border-bottom:1px solid var(--line)}
-.top h1{display:flex;align-items:center}
+.top h1{display:flex;align-items:center;line-height:1.5}
 .top h1 a{color:var(--ink)}
 .data{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-left:auto}
 .chip{font-size:13px;color:var(--mute);white-space:nowrap}
@@ -145,6 +145,11 @@ tbody tr.sel{background:var(--accent-soft)}
 .acct .btn.small:not(.primary){border:0;border-radius:0;padding:0;min-height:34px;font-size:15px;border-bottom:1px solid transparent}
 .acct .btn.small:not(.primary):hover{border-color:currentColor}
 .acct .btn.primary{min-height:36px;padding:6px 18px}
+/* The header's first line sits where the landing page's does: the account links are one text line tall, like Login and About there, with the same tap area kept by an invisible pad; the pill buttons on that line overhang it evenly instead of making it taller */
+.acct .btn.link,.acct .btn.small:not(.primary){position:relative;min-height:0;line-height:1.5}
+.acct .btn.link::after,.acct .btn.small:not(.primary)::after{content:'';position:absolute;inset:-6px -4px}
+.view-home .acct .btn.primary{margin-block:-7px}
+@media (min-width:701px){.top .tabs{margin-block:-9px}.view-work .acct .btn.primary{margin-block:-7px}.view-work .top .data{margin-top:9px}}
 .top .data{order:2;flex-basis:100%;margin-left:0}
 .top .data input,.top .data select{font-size:14px;padding:6px 12px}
 
