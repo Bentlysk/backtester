@@ -170,8 +170,7 @@ function renderBuilder() {
   if (!STRAT) return;
   const s = STRAT, saved = savedList(), x = s.exit;
   REBUILDING = true;
-  try { $('#builder').innerHTML = `<div class="savebar" id="saveBar"></div>
-  <details class="sec"${cardOpen('strategy')}><summary>Strategy</summary><div class="fields">
+  try { $('#builder').innerHTML = `  <details class="sec"${cardOpen('strategy')}><summary>Strategy</summary><div class="fields">
     <label class="f span2">Name<input type="text" data-k="name" value="${esc(s.name || '')}"></label>
     <label class="f">Start from a preset<select id="preset"><option value="">Choose…</option>${Object.entries(PRESET_NAMES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
     <label class="f">Trade direction${sel('direction', [['both', 'Long and short'], ['long', 'Long only'], ['short', 'Short only']], s.direction)}</label>
@@ -268,7 +267,7 @@ function quotaHTML() {
   const { used, quota, pct } = storageUse(), full = used >= quota, high = pct >= 90, mid = !high && pct >= 75;
   const msg = full ? 'Storage is full. Delete files to upload more.' : high ? 'Almost full. Delete files you no longer need to make room.' : '';
   return `<div class="quota${high ? ' high' : mid ? ' mid' : ''}"><div class="q-top"><span id="q-l">Storage used</span><span class="q-n">${fmtBytes(used)} of ${fmtBytes(quota)} · ${qPct(pct)}</span></div>
-    <div class="q-bar" role="meter" aria-labelledby="q-l" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.round(pct))}" aria-valuetext="${qPct(pct)} of ${fmtBytes(quota)} used"><i style="width:${Math.min(100, pct > 0 ? Math.max(pct, 1.5) : 0).toFixed(1)}%"></i></div>
+    <div class="q-bar" role="meter" aria-labelledby="q-l" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.round(pct))}" aria-valuetext="${qPct(pct)} of ${fmtBytes(quota)} used"><i style="transform:scaleX(${(Math.min(100, pct > 0 ? Math.max(pct, 1.5) : 0) / 100).toFixed(3)})"></i></div>
     ${msg ? `<p class="q-msg">${msg}</p>` : ''}</div>`;
 }
 let GUEST_CUR = null, saveT = 0, SAVING = false, SAVE_ERR = '';
@@ -335,6 +334,9 @@ function onField(e) {
   if (el.dataset.rr != null && e.type === 'change') renderBuilder();
   scheduleRun();
 }
+// The save state and button sit in the header, next to the page tabs.
+$('#saveBar').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.savenow != null) saveNow(false); else if (b.dataset.savenew != null) saveNow(true); });
 $('#builder').addEventListener('input', e => { if (e.target.tagName !== 'SELECT' && e.target.type !== 'checkbox') onField(e); });
 $('#builder').addEventListener('change', onField);
 $('#builder').addEventListener('click', e => {
@@ -382,12 +384,15 @@ function updateChip(r) {
   const d = r ? r.data : RAW;
   if (!d || !d.t.length) return;
   const f = s => new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-  $('#dataChip').innerHTML = `<b>${esc(STRAT.symbol || RAW.symbol || 'Data')}</b> · ${esc(tfLabel(d.barSec))} bars · ${esc(f(d.t[0]))} – ${esc(f(d.t[d.t.length - 1]))} · ${d.t.length.toLocaleString()} bars${FILE ? ' · ' + esc(FILE) : ''}`;
+  $('#dataChip').textContent = d.t.length.toLocaleString() + ' bars';
+  $('#dataChip').title = f(d.t[0]) + ' to ' + f(d.t[d.t.length - 1]);
+  renderDataSel();
 }
 function dsLabel(r) { return r.name + (r.symbol ? ' · ' + r.symbol : '') + (r.bar_seconds ? ' · ' + tfLabel(r.bar_seconds) : '') + (r.bar_count ? ' · ' + r.bar_count.toLocaleString() + ' bars' : ''); }
 function renderDataSel() {
   const b = $('#dataPick'); if (!b) return;
-  b.textContent = 'Data: ' + (FILE === SAMPLE_NAME ? 'simulated sample' : FILE || 'none');
+  const sym = STRAT && (STRAT.symbol || (RAW && RAW.symbol)), tf = RAW ? tfLabel(RAW.barSec) : '';
+  b.innerHTML = (sym ? '<b>' + esc(sym) + (tf ? ' ' + esc(tf) : '') + '</b>, ' : '') + esc(FILE === SAMPLE_NAME ? 'simulated sample (not real prices)' : FILE || 'no data');
   b.title = 'Choose which price file this strategy runs on';
 }
 // Where a CSV came from, guessed from its name and header: TradingView names exports
@@ -908,7 +913,7 @@ function itemRow(sec, it) {
 function secHTML(sec) {
   const S = SECS[sec], its = items(sec), fs = folders(sec), canFold = !USER || FOLDERS_OK;
   const tools = (canFold ? `<button class="btn small" type="button" data-act="newfolder" data-sec="${sec}">New folder</button>` : '') +
-    (sec === 'strategies' ? '<button class="btn small primary" type="button" data-act="newstrat">New strategy</button>' : '<button class="btn small primary" type="button" data-act="upload">Upload CSV</button>');
+    (sec === 'strategies' ? '<button class="btn small" type="button" data-act="newstrat">New strategy</button>' : '<button class="btn small" type="button" data-act="upload">Upload CSV</button>');
   const note = (USER && LOAD_ERR[sec] ? `<p class="box-note err">Could not load your ${S.many}: ${esc(LOAD_ERR[sec])}</p>` : '') +
     (sec === 'datasets' && sampleHidden() ? '<p class="box-note">The simulated sample is removed. <button class="btn link" type="button" data-act="restoresample" style="min-height:0">Bring it back</button></p>' : '') +
     (USER && !FOLDERS_OK ? '<p class="box-note">Folders switch on once the database has been updated with the latest setup.sql.</p>' : '');
@@ -916,7 +921,7 @@ function secHTML(sec) {
   const local = sec === 'strategies' && USER ? Object.keys(savedList()).length : 0;
   const imp = local ? `<p class="box-note">${plural(local, 'strategy is', 'strategies are')} saved only in this browser. <button class="btn link" type="button" data-act="import" style="min-height:0">Add ${local === 1 ? 'it' : 'them'} to your account</button></p>` : '';
   const empty = its.length || fs.length ? '' : `<li class="empty-note">${sec === 'strategies'
-    ? 'No saved strategies yet. Build one in the backtester and press Save' + (USER ? '. Make folders and drag things into them to keep it all tidy.' : ' to keep it in this browser.')
+    ? 'No saved strategies yet. Press New strategy to start from a preset, or Continue to keep building the sample. Saved ones appear here' + (USER ? ', and folders keep them tidy.' : '.')
     : 'No CSVs yet. Upload one, or drop a file anywhere on this page.'}</li>`;
   const quota = sec === 'datasets' && USER ? quotaHTML() : '';
   return `<section class="box" id="sec-${sec}" data-sec="${sec}" aria-labelledby="h-${sec}"><div class="box-head"><h2 id="h-${sec}">${S.title}</h2><span class="count">${plural(its.length, S.one, S.many)}</span><div class="tools">${tools}</div></div>${quota}${note}${imp}
@@ -1195,8 +1200,8 @@ function statsHTML() {
   const cards = picked.length ? picked.map(p => `<article class="scard" data-stat="${esc(p.id)}"><div class="scard-h"><button class="btn link nm" type="button" data-act="stats-open" data-id="${esc(p.id)}" title="Open in the backtester">${esc(p.name)}</button></div>
       <div class="spark" aria-hidden="true"></div><dl class="sdl"><div class="hint">Running…</div></dl></article>`).join('')
     : `<p class="hint" style="padding:8px 4px">Choose up to six strategies to compare side by side.</p>`;
-  return `<aside class="box stats-box" id="sec-stats" aria-labelledby="h-stats"><div class="box-head"><h2 id="h-stats">Statistics</h2><div class="tools"><button class="btn small${STATS_EDIT ? ' primary' : ''}" type="button" data-act="stats-edit" aria-expanded="${STATS_EDIT}">${STATS_EDIT ? 'Done' : 'Choose'}</button></div></div>
-    <p class="box-note">Each strategy run on ${data}, over all of it.</p>${edit}<div class="scards">${cards}</div></aside>`;
+  return `<aside class="box stats-box" id="sec-stats" aria-labelledby="h-stats"><div class="box-head"><h2 id="h-stats">Statistics</h2><div class="tools"><button class="btn small${STATS_EDIT ? ' primary' : ''}" type="button" data-act="stats-edit" aria-expanded="${STATS_EDIT}">${STATS_EDIT ? 'Done' : 'Pick strategies'}</button></div></div>
+    <p class="box-note">Each one is run on all of ${data}.</p>${edit}<div class="scards">${cards}</div></aside>`;
 }
 function spark(eq) {
   const n = eq.length; if (n < 2) return '';
@@ -1401,10 +1406,11 @@ $('#stratOpen').addEventListener('click', e => {
   const id = STRAT_OPEN, m = mineList().find(x => x.id === id), dlg = $('#stratDlg'), f = $('#stratFill'), b = e.currentTarget; if (!m) return;
   const go = () => openStrategy(m.spec, USER ? m.name : null, USER ? id : null, USER ? null : id);
   if (reduceMotion()) { dlg._instant = true; dlg.close(); return go(); }
-  const r = b.getBoundingClientRect(), d = Math.hypot(innerWidth, innerHeight);
-  f.className = 'fill'; Object.assign(f.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: '999px' });
-  void f.offsetWidth; f.classList.add('on');
-  Object.assign(f.style, { left: (r.left + r.width / 2 - d) + 'px', top: (r.top + r.height / 2 - d) + 'px', width: 2 * d + 'px', height: 2 * d + 'px', borderRadius: '50%' });
+  // A dark shape the size of the button grows to cover the screen (clip-path, so nothing reflows).
+  const r = b.getBoundingClientRect();
+  f.className = 'fill'; f.style.clipPath = `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px round ${r.height / 2}px)`;
+  f.style.opacity = '1'; void f.offsetWidth; f.classList.add('on'); f.style.opacity = '';
+  f.style.clipPath = 'inset(0px 0px 0px 0px round 0px)';
   setTimeout(() => {
     // fully black: hand the cover over to the page curtain, close the pop-up under it, open the backtester, then fade
     const de = document.documentElement; de.classList.remove('arrive'); void de.offsetWidth;
@@ -1484,7 +1490,7 @@ function tourTarget() {
 }
 let TPOS = null, TANIM = 0;
 function tourApply(p) {
-  Object.assign($('#tourHole').style, { left: p.h.l + 'px', top: p.h.t + 'px', width: p.h.w + 'px', height: p.h.h + 'px', boxShadow: p.h.w < 4 ? '0 0 0 200vmax rgba(0,0,0,.45)' : '' });
+  Object.assign($('#tourHole').style, { left: p.h.l + 'px', top: p.h.t + 'px', width: p.h.w + 'px', height: p.h.h + 'px', boxShadow: p.h.w < 4 ? '0 0 0 200vmax var(--scrim-strong)' : '' });
   Object.assign($('#tourCard').style, { left: p.c.l + 'px', top: p.c.t + 'px' });
 }
 function tourPlace() { if (TI < 0 || TANIM) return; TPOS = tourTarget(); tourApply(TPOS); }
