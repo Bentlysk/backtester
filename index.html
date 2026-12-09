@@ -176,8 +176,9 @@ dialog #authGo{margin-top:4px}
 .flow-tray,.flow-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .flow-lbl{font-size:13px;color:var(--mute);margin-right:2px}
 .flow-tools .zbtn{width:34px;padding:0;font-size:16px}
-.space{position:relative;height:340px;--dot:color-mix(in srgb,var(--ink) 16%,transparent);background-image:radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px);background-size:41.57px 72px;background-position:0 24px,0 48px,20.78px 12px,20.78px 60px;border:1.5px solid var(--ink);border-radius:clamp(28px,4vw,56px);overflow:hidden;background-color:var(--bg);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;outline:none}
-.space.panning{cursor:grabbing}
+.space{position:relative;height:340px;--dot:color-mix(in srgb,var(--ink) 16%,transparent);background-image:radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px),radial-gradient(circle,var(--dot) 1.1px,transparent 1.6px);background-size:41.57px 72px;background-position:0 24px,0 48px,20.78px 12px,20.78px 60px;border:1.5px solid var(--ink);border-radius:clamp(28px,4vw,56px);overflow:hidden;background-color:var(--bg);touch-action:pan-y;user-select:none;-webkit-user-select:none;outline:none}
+.space .brick,.space .space-top{touch-action:none;cursor:grab}
+.space .brick{transform-origin:50% 0}
 .stage{position:absolute;left:0;top:0;transform-origin:0 0}
 .stage.anim,.stage.anim .brick,.stage.anim .space-top{transition:transform .25s cubic-bezier(.45,0,.25,1)}
 .wires{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
@@ -202,7 +203,6 @@ dialog #authGo{margin-top:4px}
 .brick.indicator{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));font-weight:500}
 .brick.branch,.brick.other{border-radius:999px;background:var(--bg)}
 .brick.other{color:var(--mute)}
-.brick.condition{background:var(--bg);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
 .brick.act-buy{background:var(--up);border-color:var(--up);color:light-dark(#fff,#0f0f10);font-weight:500}
 .brick.act-sell{background:var(--down);border-color:var(--down);color:light-dark(#fff,#0f0f10);font-weight:500}
 .brick.act-close{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:500}

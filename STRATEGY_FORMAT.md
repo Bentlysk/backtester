@@ -65,20 +65,26 @@ converts them on the way in (see "Older strategies" below) and they give the sam
 
 ## Spaces and bricks
 
-A space is the primary condition the flowchart runs inside, and `bricks` is the flowchart.
+A space is one Conditions brick and its tree: `primary` says when the tree is checked, and `bricks` is the
+tree. A strategy can hold several spaces; the builder shows them side by side in one canvas, each as a
+Conditions brick at the top of its own tree, and every space is checked on every bar.
 
 - `primary`: `null` (every bar) or `{ "kind": "range", "id": … }`. A range space is live from the bar its
   window closes until the end of that day (in `session.tz`); entries still only fill inside the session window. On other bars nothing inside it is checked.
 - `title`: optional; when empty the builder names the space after its primary.
 - Each brick has a `parent`: `"space"` for the top row, another brick's id, or `null` for a loose brick
-  (shown faded and ignored by the engine). Parents form a tree, so there are no loops.
+  (shown faded and ignored by the engine). There are no loops.
+- An `action` may have a list of parents (`"parent": ["b3", "b6"]`): several branches wired into one Buy, Sell
+  or Close. It fires when any of them is reached on a bar. Every other brick has one parent. The builder
+  keeps each tree under one space, so an action's parents are all in its own space.
+- Brick ids are unique across all spaces of a strategy.
 - `layout`: brick positions in the builder (`space` is the title). The engine never reads it.
 
 | type | fields | meaning |
 |---|---|---|
 | `indicator` | `operand` | a value; its children are branches that test it |
 | `branch` | `op`, `right` or `bars` | a test on the parent indicator's value; only under an indicator |
-| `condition` | `operand`, `op`, `right` or `bars` | an indicator and one test in one brick |
+| `condition` | `operand`, `op`, `right` or `bars` | older: an indicator and one test in one brick (see below) |
 | `other` | | true when none of the tests beside it are true |
 | `action` | `do`: `buy`, `sell`, `close` | ends the path |
 
@@ -96,14 +102,22 @@ The actions reached decide the bar:
 - Close: an open trade closes at this bar's close (reason `close brick`); a Buy or Sell reached on the same bar
   can then open the next trade.
 
-`run()` returns `flow`: `hits` (bars that reached each brick), `trades` (trades opened from each action
-brick), `live` (live bars per space) and `conflicts`.
+`run()` returns `flow`: `hits` and `trades` (per space id, then per brick id: bars that reached each brick,
+trades opened from each action brick), `live` (live bars per space) and `conflicts`.
+
+### Indicators always branch below
+
+`normalize()` turns each `condition` brick into an `indicator` with one `branch` under it holding the test, and
+moves the bricks that were under the condition under the branch; two such indicators side by side that read the
+same value become one, with both branches under it. Trades are unchanged. A condition with an `other` beside it
+is left as it is, since `other` only looks at the tests beside it.
 
 ### Older strategies (v1)
 
 v1 had `entry.long` / `entry.short`, each `{ "match": "all" | "any", "conditions": [ { left, op, right } ] }`.
 `normalize()` turns them into one space: `all` conditions become a chain of condition bricks ending in Buy
-(long) or Sell (short); `any` conditions sit side by side, each with its own action. When every rule needs
+(long) or Sell (short); `any` conditions sit side by side, each with its own action. Those condition bricks are
+then split into indicators and branches as above. When every rule needs
 all its conditions and each one reads the same opening range, that range becomes the space's primary.
 
 ## Operands
