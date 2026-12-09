@@ -934,31 +934,36 @@ function renderHome() {
   const r = h.querySelector('input.ren'); if (r) { r.focus(); r.select(); }
 }
 
-// The backtester has two pages: Strategy (#backtest: the flowchart and settings) and Results (#results).
-let TAB = location.hash === '#results' ? 'results' : 'strategy';
-const tabHash = () => TAB === 'results' ? '#results' : '#backtest';
+// The backtester has three pages: Strategy (#backtest: the flowchart), Trade settings (#settings: the
+// settings cards) and Results (#results).
+const TAB_HASH = { strategy: '#backtest', settings: '#settings', results: '#results' };
+const hashTab = h => Object.keys(TAB_HASH).find(k => TAB_HASH[k] === h);
+let TAB = hashTab(location.hash) || 'strategy';
+const tabHash = () => TAB_HASH[TAB];
 function showView(v, push = true, tab) {
   VIEW = v; if (tab) TAB = tab; const de = document.documentElement;
   de.classList.toggle('view-home', v === 'home'); de.classList.toggle('view-work', v === 'work');
   de.classList.toggle('tab-results', v === 'work' && TAB === 'results');
+  de.classList.toggle('tab-settings', v === 'work' && TAB === 'settings');
   const want = v === 'work' ? tabHash() : '';
   if (push && location.hash !== want) history.pushState(null, '', want || location.pathname + location.search);
-  document.title = v === 'home' ? 'Caffeine · Home' : TAB === 'results' ? 'Caffeine · Results' : 'Caffeine · Strategy';
+  document.title = v === 'home' ? 'Caffeine · Home' : 'Caffeine · ' + { strategy: 'Strategy', settings: 'Trade settings', results: 'Results' }[TAB];
   document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === TAB ? 'page' : 'false'));
   slideTabs();
   if (v === 'home') { renderHome(); if (USER && push) refreshLists(); }
   if (v === 'work' && TAB === 'strategy' && window.Flow) Flow.shown();
+  if (v === 'work' && TAB === 'settings') requestAnimationFrame(packCards);
   scrollTo(0, 0);
 }
 const showTab = (t, push = true) => showView('work', push, t);
-// The dark highlight behind the current page's name slides between Strategy and Results.
+// The dark highlight behind the current page's name slides between the three pages.
 function slideTabs() {
   const nav = $('#workTabs'), b = nav && nav.querySelector(`[data-tab="${TAB}"]`); if (!b || !b.offsetWidth) return;
   nav.style.setProperty('--tx', b.offsetLeft + 'px'); nav.style.setProperty('--tw', b.offsetWidth + 'px');
   if (!nav.classList.contains('ready')) requestAnimationFrame(() => nav.classList.add('ready'));
 }
 addEventListener('resize', slideTabs); if (document.fonts) document.fonts.ready.then(slideTabs);
-addEventListener('popstate', () => { const h = location.hash; showView(h === '#backtest' || h === '#results' ? 'work' : 'home', false, h === '#results' ? 'results' : 'strategy'); });
+addEventListener('popstate', () => { const h = location.hash; showView(hashTab(h) ? 'work' : 'home', false, hashTab(h) || 'strategy'); });
 document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $('#sumBar').addEventListener('click', e => { if (e.target.closest('[data-toresults]')) showTab('results'); });
 $('#results').addEventListener('click', e => { if (e.target.closest('[data-tostrategy]')) showTab('strategy'); });
@@ -1411,7 +1416,7 @@ const TOUR = [
   { view: 'home', el: '#sec-stats', t: 'Compare at a glance', b: 'Pick which strategies and which numbers to show here. Each one is run on the price data you have open, so you can compare them side by side.' },
   { view: 'home', el: '#openWork', t: 'Open the backtester', b: 'Pick up where you left off, or click a strategy to open it. Clicking a CSV shows its details, where you can rename it or use it.' },
   { view: 'work', tab: 'strategy', el: '#flow', t: 'Build the flowchart', b: 'Conditions start from a primary, like an opening range. Inside, connect bricks top to bottom: an indicator, branches such as above 50, and an action like Buy. Several branches can wire into one Buy. Click + under any brick to add the next one, drag bricks to move them, and use + Add conditions for another block.' },
-  { view: 'work', tab: 'strategy', el: '#builder', t: 'Set the rest', b: 'Session, stops, targets and position size live here. Every change re-runs the test, and the bar at the bottom shows how it does.' },
+  { view: 'work', tab: 'settings', el: '#builder', t: 'Trade settings', b: 'Session, costs, stops, targets and position size live on this page. Every change re-runs the test, and the bar at the bottom shows how it does.' },
   { view: 'work', tab: 'results', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
   { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }
 ];
