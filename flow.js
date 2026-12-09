@@ -14,7 +14,9 @@ const fmtInt = n => Number(n || 0).toLocaleString('en-US');
 const GAP_X = 28, GAP_Y = 64, PAD = 40, TOP = 112, ROOT_GAP = 80;   // TOP: room for the Conditions brick above the first row
 // The space is a fixed world, scaled to the page width. Strands have a longest length (LMAX); one pulled from
 // its lower end stretches, reddens, and snaps at LBREAK.
-let WORLD_W = 1200, WORLD_H = 640;   // a phone gets a narrower, taller space (see fit)
+// The desktop world is 1500x800 drawn at the page's width, so bricks and strands show at about 80% of
+// their CSS size while the space on the page stays as big as before. A phone gets a narrower, taller space.
+let WORLD_W = 1500, WORLD_H = 800;
 const EDGE = 16, LMAX = 150, LBREAK = 250, TUG = 0.05, TUG_MAX = 48, ROPE = 0.3, SLACK = 1.3, RECOIL_MS = 280;
 const BRANCH_OPS = [['gt', 'above'], ['lt', 'below'], ['gte', 'at or above'], ['lte', 'at or below'], ['crossesAbove', 'crosses above'], ['crossesBelow', 'crosses below'], ['rising', 'rising'], ['falling', 'falling'], ['other', 'other']];
 const COND_OPS = BRANCH_OPS.filter(o => o[0] !== 'other');
@@ -233,7 +235,7 @@ function place() {
   stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id), a = tilt[n.dataset.id] || 0; n.style.transform = `translate(${p.x}px,${p.y}px)` + (Math.abs(a) > .05 ? ` rotate(${a.toFixed(2)}deg)` : ''); });
   stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
   // Honeycomb dot grid that pans and zooms with the bricks: dots only on hexagon corners (edge d).
-  const d = 24 * view.z, Wd = d * Math.sqrt(3), x = view.x, y = view.y;
+  const d = 30 * view.z, Wd = d * Math.sqrt(3), x = view.x, y = view.y;
   vp.style.backgroundSize = `${Wd}px ${3 * d}px`;
   vp.style.backgroundPosition = [[0, d], [0, 2 * d], [Wd / 2, d / 2], [Wd / 2, 2.5 * d]].map(([a, b]) => `${x + a}px ${y + b}px`).join(', ');
   drawWires();
@@ -280,7 +282,7 @@ function sizeSpace() {
   wires.setAttribute('width', WORLD_W); wires.setAttribute('height', WORLD_H);
 }
 function fit() {
-  const narrow = matchMedia('(max-width: 700px)').matches; WORLD_W = narrow ? 520 : 1200; WORLD_H = narrow ? 780 : 640;
+  const narrow = matchMedia('(max-width: 700px)').matches; WORLD_W = narrow ? 520 : 1500; WORLD_H = narrow ? 780 : 800;
   view = { x: 0, y: 0, z: (vp.clientWidth || WORLD_W) / WORLD_W };
   place(); sizeSpace();
 }

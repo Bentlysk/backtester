@@ -192,7 +192,7 @@ dialog #authGo{margin-top:4px}
 .wires .cut path{stroke:var(--accent);stroke-width:1.8;stroke-linecap:round}
 .brick,.space-top{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:84px;max-width:240px;min-height:40px;padding:8px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:14px;line-height:1.25;text-align:center;cursor:pointer;white-space:nowrap;box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 6%,transparent);transition:border-color .15s,box-shadow .15s,opacity .15s}
 .brick .bk-t{overflow:hidden;text-overflow:ellipsis;max-width:208px}
-.brick .bk-n,.space-top .bk-n{font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}
+.brick .bk-n,.space-top .bk-n{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
 .brick:hover,.space-top:hover{border-color:var(--mute)}
 .brick.sel,.space-top.sel{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .brick:focus-visible,.space-top:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -249,7 +249,11 @@ dialog #authGo{margin-top:4px}
 .view-work .builder>.savebar{grid-column:1/-1;margin-bottom:2px;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px)}
 .view-work .builder>details.sec{display:block;min-width:0;border:1px solid var(--line);border-radius:14px;padding:4px 16px;margin:0;background:var(--panel)}
 .view-work:not(.tab-results) #results{display:none}
-.tab-results #flow,.tab-results #builder,.tab-results #sumBar{display:none}
+/* Strategy shows the flowchart with the save bar above it; Trade settings shows the settings cards */
+.tab-results #builder,.view-work:not(.tab-settings) #builder>details.sec{display:none}
+.view-work:not(.tab-settings):not(.tab-results) #builder{order:-1;padding-bottom:0}
+.view-work:not(.tab-settings):not(.tab-results) #flow{border-bottom:0;padding-bottom:88px}
+.tab-settings #flow,.tab-results #flow,.tab-results #sumBar{display:none}
 .tab-results .results{max-width:1280px;margin:0 auto;width:100%}
 .sumbar{position:sticky;bottom:12px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;width:max-content;max-width:calc(100% - 32px);margin:-72px auto 16px;padding:8px 8px 8px 20px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);box-shadow:0 8px 28px color-mix(in srgb,var(--ink) 12%,transparent);font-size:14px}
 .sumbar:empty{display:none}
@@ -430,13 +434,13 @@ dialog #authGo{margin-top:4px}
 @keyframes leave{from{opacity:0}}
 .arrive #curtain{animation-duration:.4s!important}}
 </style>
-<script>document.documentElement.classList.add(location.hash==='#backtest'||location.hash==='#results'?'view-work':'view-home');if(location.hash==='#results')document.documentElement.classList.add('tab-results');try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
+<script>document.documentElement.classList.add(/^#(backtest|settings|results)$/.test(location.hash)?'view-work':'view-home');if(location.hash==='#results')document.documentElement.classList.add('tab-results');if(location.hash==='#settings')document.documentElement.classList.add('tab-settings');try{var r=document.referrer,o=location.origin;if(r&&(r===o+'/'||r.indexOf(o+'/index.html')===0)&&!/[?&#]/.test(r.slice(o.length+1)))document.documentElement.classList.add('arrive')}catch(e){}</script>
 </head>
 <body>
 <div id="curtain" aria-hidden="true"></div>
 <header class="top">
   <h1><a href="./" id="homeLink" title="Your home">Caffeine</a><span class="crumb" id="crumb" aria-hidden="true">Backtester</span></h1>
-  <nav class="tabs" id="workTabs" aria-label="Backtester pages"><button type="button" data-tab="strategy">Strategy</button><button type="button" data-tab="results">Results</button></nav>
+  <nav class="tabs" id="workTabs" aria-label="Backtester pages"><button type="button" data-tab="strategy">Strategy</button><button type="button" data-tab="settings">Trade settings</button><button type="button" data-tab="results">Results</button></nav>
   <div class="data">
     <span class="chip" id="dataChip">Loading sample data…</span>
     <label class="chip">From <input type="date" id="from" style="width:auto;min-height:36px"></label>
