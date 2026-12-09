@@ -574,19 +574,20 @@ function onClick(e) {
    where they end up; only their tilt settles back upright. The strand above the brick you hold has a longest length: past it the strand stretches and reddens,
    and at LBREAK it snaps, which disconnects that link (Undo puts it back). Bricks push apart instead of
    overlapping and stay inside the space. Velocities live here; positions are W.layout (top-left corners). */
-let tilt = {}, vel = {}, recoils = [], start = {}, held = null, simOn = false, simIdle = 0, snapped = false;
+let tilt = {}, vel = {}, recoils = [], start = {}, held = null, simOn = false, snapped = false;
 const ids = () => roots().concat(Object.keys(W.bricks)).filter(id => W.layout[id] && el(id));
 const size = id => { const n = el(id); return n ? { w: n.offsetWidth, h: n.offsetHeight } : { w: 90, h: 40 }; };
 // where every brick sat when the drag began, so a brick being tugged can only be dragged a little way
 function memoStart() { start = {}; for (const id of Object.keys(W.bricks)) if (W.layout[id]) start[id] = { x: W.layout[id].x, y: W.layout[id].y }; }
-function wake() { simIdle = 0; if (!simOn) { simOn = true; requestAnimationFrame(tick); } }
+function wake() { if (!simOn) { simOn = true; requestAnimationFrame(tick); } }
 function tick() {
   if (!root.offsetParent) { simOn = false; return; }
-  const moved = stepSim();
-  place();
-  if (held || moved || recoils.length) simIdle = 0; else simIdle++;
-  if (simIdle > 8) { simOn = false; if (snapped || settleDirty) { settleDirty = false; const full = snapped; snapped = false; changed(full); draw(); } return; }
-  requestAnimationFrame(tick);
+  // physics runs only while a brick is held: the moment it is let go everything stops where it is and
+  // stands upright, and nothing moves again until the next drag
+  if (held) { stepSim(); place(); requestAnimationFrame(tick); return; }
+  if (Object.keys(tilt).length) { tilt = {}; vel = {}; place(); }
+  if (recoils.length) { drawWires(); requestAnimationFrame(tick); return; }
+  simOn = false; if (snapped || settleDirty) { settleDirty = false; const full = snapped; snapped = false; changed(full); draw(); }
 }
 let settleDirty = false;
 function stepSim() {
@@ -612,6 +613,9 @@ function stepSim() {
     const A = all[i], C = all[j], pa = L(A), pc = L(C);
     const ox = (sz[A].w + sz[C].w) / 2 + 10 - Math.abs(pa.x + sz[A].w / 2 - pc.x - sz[C].w / 2), oy = (sz[A].h + sz[C].h) / 2 + 10 - Math.abs(pa.y + sz[A].h / 2 - pc.y - sz[C].h / 2);
     if (ox <= 0 || oy <= 0) continue;
+    // only a brick that is moving this frame can push; two bricks left overlapping stay as they are
+    const still = id => !isHeld(id) && L(id).x === prev[id].x && L(id).y === prev[id].y;
+    if (still(A) && still(C)) continue;
     const wa = isHeld(A) ? 0 : isHeld(C) ? 1 : .5, wc = 1 - wa;
     if (ox < oy) { const sx = Math.sign(pa.x + sz[A].w / 2 - pc.x - sz[C].w / 2) || 1; pa.x += sx * ox * wa; pc.x -= sx * ox * wc; }
     else { const sy = Math.sign(pa.y + sz[A].h / 2 - pc.y - sz[C].h / 2) || 1; pa.y += sy * oy * wa; pc.y -= sy * oy * wc; }
