@@ -230,7 +230,7 @@ function draw() {
 function pos(id) { return W.layout[id] || (isRoot(id) ? { x: PAD, y: 24 } : { x: PAD, y: TOP }); }
 function el(id) { return stage.querySelector(`[data-id="${CSS.escape(id)}"]`); }
 function place() {
-  stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id); n.style.transform = `translate(${p.x}px,${p.y}px)`; });
+  stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id), a = tilt[n.dataset.id] || 0; n.style.transform = `translate(${p.x}px,${p.y}px)` + (Math.abs(a) > .05 ? ` rotate(${a.toFixed(2)}deg)` : ''); });
   stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
   // Honeycomb dot grid that pans and zooms with the bricks: dots only on hexagon corners (edge d).
   const d = 24 * view.z, Wd = d * Math.sqrt(3), x = view.x, y = view.y;
@@ -238,10 +238,12 @@ function place() {
   vp.style.backgroundPosition = [[0, d], [0, 2 * d], [Wd / 2, d / 2], [Wd / 2, 2.5 * d]].map(([a, b]) => `${x + a}px ${y + b}px`).join(', ');
   drawWires();
 }
+// A brick pivots on its top middle, where its strand comes in, so the out dot swings with its tilt.
 function anchor(id, end) {
-  const n = el(id); if (!n) return null; const p = pos(id);
-  return end === 'out' ? { x: p.x + n.offsetWidth / 2, y: p.y + n.offsetHeight } : { x: p.x + n.offsetWidth / 2, y: p.y };
+  const n = el(id); if (!n) return null; const p = pos(id), top = { x: p.x + n.offsetWidth / 2, y: p.y };
+  return end === 'out' ? swing(top, n.offsetHeight, tilt[id]) : top;
 }
+const swing = (top, h, deg) => { const r = (deg || 0) * Math.PI / 180; return { x: top.x - Math.sin(r) * h, y: top.y + Math.cos(r) * h }; };
 // A strand: slack ones sag a little, taut ones straighten out.
 const strand = (a, b, len, t) => { const sag = Math.max(0, LMAX - len) * .3, dy = Math.max(24, Math.abs(b.y - a.y) / 2) * (1 - t * .8); return `M${a.x},${a.y} C${a.x},${a.y + dy + sag} ${b.x},${b.y - dy + sag} ${b.x},${b.y}`; };
 const curve = (a, b) => { const dy = Math.max(24, Math.abs(b.y - a.y) / 2); return `M${a.x},${a.y} C${a.x},${a.y + dy} ${b.x},${b.y - dy} ${b.x},${b.y}`; };
@@ -410,7 +412,7 @@ function clearAll() {
   const s = S(); if (!Object.keys(W.bricks).length && s.spaces.length < 2) return;
   snap();
   s.spaces.splice(1); W.bricks = {}; W.home = {}; const R = rootOf(s.spaces[0]); W.layout = { [R]: W.layout[R] || { x: PAD, y: 24 } };
-  rest = {}; vel = {}; sel = null; selWire = null; closeEd();
+  rest = {}; vel = {}; tilt = {}; sel = null; selWire = null; closeEd();
   commit(); draw(); api.change(true); api.toast('Cleared the canvas. Undo brings it back.');
 }
 
@@ -564,7 +566,7 @@ function onClick(e) {
    shape. The strand above the brick you hold has a longest length: past it the strand stretches and reddens,
    and at LBREAK it snaps, which disconnects that link (Undo puts it back). Bricks push apart instead of
    overlapping and stay inside the space. Velocities live here; positions are W.layout (top-left corners). */
-let vel = {}, rest = {}, held = null, simOn = false, simIdle = 0, snapped = false;
+let tilt = {}, vel = {}, rest = {}, held = null, simOn = false, simIdle = 0, snapped = false;
 const ids = () => roots().concat(Object.keys(W.bricks)).filter(id => W.layout[id] && el(id));
 const size = id => { const n = el(id); return n ? { w: n.offsetWidth, h: n.offsetHeight } : { w: 90, h: 40 }; };
 const firstUp = id => isRoot(id) ? null : ups(B(id)).find(p => W.layout[p]) || null;
@@ -592,7 +594,7 @@ function stepSim() {
     if (up && r) { v.x += (L(up).x + r.x - p.x) * SHAPE; v.y += (L(up).y + r.y - p.y) * SHAPE; }
     v.x *= DAMP; v.y *= DAMP; p.x += v.x; p.y += v.y; motion += Math.abs(v.x) + Math.abs(v.y);
   }
-  const out = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y + sz[id].h }), inn = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y });
+  const out = id => swing({ x: L(id).x + sz[id].w / 2, y: L(id).y }, sz[id].h, tilt[id]), inn = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y });
   const links = []; for (const id of Object.keys(W.bricks)) for (const p of ups(B(id))) if (sz[id] && sz[p]) links.push([p, id]);
   // rope: a strand longer than LMAX pulls its lower brick along, unless that brick is the one held
   for (let it = 0; it < 6; it++) for (const [p, c] of links) {
@@ -609,7 +611,7 @@ function stepSim() {
     const wa = isHeld(A) ? 0 : isHeld(C) ? 1 : .5, wc = 1 - wa;
     if (ox < oy) { const sx = Math.sign(pa.x + sz[A].w / 2 - pc.x - sz[C].w / 2) || 1; pa.x += sx * ox * wa; pc.x -= sx * ox * wc; }
     else { const sy = Math.sign(pa.y + sz[A].h / 2 - pc.y - sz[C].h / 2) || 1; pa.y += sy * oy * wa; pc.y -= sy * oy * wc; }
-    motion += Math.min(ox, oy) * .1;
+    motion += Math.min(ox, oy);
   }
   // borders: bricks stop at the edge of the space
   for (const id of all) {
@@ -618,6 +620,12 @@ function stepSim() {
     if (p.y < EDGE) { p.y = EDGE; v.y *= -.3; } if (p.y > y1) { p.y = y1; v.y *= -.3; }
     p.x = Math.round(p.x * 10) / 10; p.y = Math.round(p.y * 10) / 10;
     if (isHeld(id)) { held.x = p.x; held.y = p.y; }
+  }
+  // tilt: a moving brick swings on its strand point, trailing its motion, and rights itself as it settles
+  for (const id of all) {
+    if (isRoot(id)) continue;
+    const v = vel[id], want = Math.max(-35, Math.min(35, -v.x * 2.2)), a = tilt[id] || 0;
+    const na = a + (want - a) * .18; tilt[id] = Math.abs(na) < .05 && Math.abs(want) < .05 ? 0 : na; motion += Math.abs(na) * .05;
   }
   // a strand pulled from its lower end snaps past LBREAK
   if (held && !isRoot(held.id) && B(held.id)) for (const p of ups(B(held.id)).slice()) {
@@ -628,7 +636,7 @@ function stepSim() {
       commit(); draw(); el(held.id) && el(held.id).classList.add('dragging');
     }
   }
-  return motion > 0.5;
+  return motion > 0.15;
 }
 
 /* ---------- pointer: drag bricks, draw wires ---------- */
