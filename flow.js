@@ -15,7 +15,7 @@ const GAP_X = 28, GAP_Y = 64, PAD = 40, TOP = 112, ROOT_GAP = 80;   // TOP: room
 // The space is a fixed world, scaled to the page width. Strands have a longest length (LMAX); one pulled from
 // its lower end stretches, reddens, and snaps at LBREAK.
 let WORLD_W = 1200, WORLD_H = 640;   // a phone gets a narrower, taller space (see fit)
-const EDGE = 16, LMAX = 150, LBREAK = 250, DAMP = 0.82, SHAPE = 0.06;
+const EDGE = 16, LMAX = 150, LBREAK = 250, DAMP = 0.93, SHAPE = 0.022, ROPE = 0.22, SLACK = 1.2;
 const BRANCH_OPS = [['gt', 'above'], ['lt', 'below'], ['gte', 'at or above'], ['lte', 'at or below'], ['crossesAbove', 'crosses above'], ['crossesBelow', 'crosses below'], ['rising', 'rising'], ['falling', 'falling'], ['other', 'other']];
 const COND_OPS = BRANCH_OPS.filter(o => o[0] !== 'other');
 const ACTIONS = [['buy', 'Buy'], ['sell', 'Sell'], ['close', 'Close position']];
@@ -412,7 +412,7 @@ function clearAll() {
   const s = S(); if (!Object.keys(W.bricks).length && s.spaces.length < 2) return;
   snap();
   s.spaces.splice(1); W.bricks = {}; W.home = {}; const R = rootOf(s.spaces[0]); W.layout = { [R]: W.layout[R] || { x: PAD, y: 24 } };
-  rest = {}; vel = {}; tilt = {}; sel = null; selWire = null; closeEd();
+  rest = {}; vel = {}; tilt = {}; spin = {}; sel = null; selWire = null; closeEd();
   commit(); draw(); api.change(true); api.toast('Cleared the canvas. Undo brings it back.');
 }
 
@@ -566,7 +566,7 @@ function onClick(e) {
    shape. The strand above the brick you hold has a longest length: past it the strand stretches and reddens,
    and at LBREAK it snaps, which disconnects that link (Undo puts it back). Bricks push apart instead of
    overlapping and stay inside the space. Velocities live here; positions are W.layout (top-left corners). */
-let tilt = {}, vel = {}, rest = {}, held = null, simOn = false, simIdle = 0, snapped = false;
+let tilt = {}, spin = {}, vel = {}, rest = {}, held = null, simOn = false, simIdle = 0, snapped = false;
 const ids = () => roots().concat(Object.keys(W.bricks)).filter(id => W.layout[id] && el(id));
 const size = id => { const n = el(id); return n ? { w: n.offsetWidth, h: n.offsetHeight } : { w: 90, h: 40 }; };
 const firstUp = id => isRoot(id) ? null : ups(B(id)).find(p => W.layout[p]) || null;
@@ -597,11 +597,14 @@ function stepSim() {
   const out = id => swing({ x: L(id).x + sz[id].w / 2, y: L(id).y }, sz[id].h, tilt[id]), inn = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y });
   const links = []; for (const id of Object.keys(W.bricks)) for (const p of ups(B(id))) if (sz[id] && sz[p]) links.push([p, id]);
   // rope: a strand longer than LMAX pulls its lower brick along, unless that brick is the one held
-  for (let it = 0; it < 6; it++) for (const [p, c] of links) {
+  // the strand is elastic: past LMAX it tugs the brick (which then trails and overshoots), and only past
+  // LMAX * SLACK does it go taut and drag the brick outright
+  for (const [p, c] of links) {
     if (isHeld(c)) continue;
     const a = out(p), b = inn(c), dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
     if (d <= LMAX) continue;
-    const k = (d - LMAX) / d; L(c).x -= dx * k; L(c).y -= dy * k; vel[c].x -= dx * k * .5; vel[c].y -= dy * k * .5; motion += d - LMAX;
+    const k = (d - LMAX) / d; vel[c].x -= dx * k * ROPE; vel[c].y -= dy * k * ROPE; motion += d - LMAX;
+    const hard = d - LMAX * SLACK; if (hard > 0) { L(c).x -= dx / d * hard; L(c).y -= dy / d * hard; }
   }
   // bricks push apart (the held one stays put)
   for (let it = 0; it < 2; it++) for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
@@ -621,11 +624,15 @@ function stepSim() {
     p.x = Math.round(p.x * 10) / 10; p.y = Math.round(p.y * 10) / 10;
     if (isHeld(id)) { held.x = p.x; held.y = p.y; }
   }
-  // tilt: a moving brick swings on its strand point, trailing its motion, and rights itself as it settles
+  // tilt: a moving brick swings on its strand point with its bottom trailing behind (moving right tips it
+  // clockwise), and rights itself as it settles
   for (const id of all) {
     if (isRoot(id)) continue;
-    const v = vel[id], want = Math.max(-35, Math.min(35, -v.x * 2.2)), a = tilt[id] || 0;
-    const na = a + (want - a) * .18; tilt[id] = Math.abs(na) < .05 && Math.abs(want) < .05 ? 0 : na; motion += Math.abs(na) * .05;
+    // a damped pendulum: it lags the motion, swings past upright and rocks a few times before resting
+    const v = vel[id], want = Math.max(-45, Math.min(45, v.x * 3)), a = tilt[id] || 0;
+    const w = ((spin[id] || 0) + (want - a) * .09) * .9, na = a + w;
+    if (Math.abs(na) < .05 && Math.abs(w) < .05 && Math.abs(want) < .05) { tilt[id] = 0; spin[id] = 0; } else { tilt[id] = na; spin[id] = w; }
+    motion += (Math.abs(na) + Math.abs(w)) * .05;
   }
   // a strand pulled from its lower end snaps past LBREAK
   if (held && !isRoot(held.id) && B(held.id)) for (const p of ups(B(held.id)).slice()) {
