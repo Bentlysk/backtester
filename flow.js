@@ -12,6 +12,10 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const clone = o => JSON.parse(JSON.stringify(o));
 const fmtInt = n => Number(n || 0).toLocaleString('en-US');
 const GAP_X = 28, GAP_Y = 64, PAD = 40, TOP = 112, ROOT_GAP = 80;   // TOP: room for the Conditions brick above the first row
+// The space is a fixed world, scaled to the page width. Strands have a longest length (LMAX); one pulled from
+// its lower end stretches, reddens, and snaps at LBREAK.
+let WORLD_W = 1200, WORLD_H = 640;   // a phone gets a narrower, taller space (see fit)
+const EDGE = 16, LMAX = 150, LBREAK = 250, DAMP = 0.82, SHAPE = 0.06;
 const BRANCH_OPS = [['gt', 'above'], ['lt', 'below'], ['gte', 'at or above'], ['lte', 'at or below'], ['crossesAbove', 'crosses above'], ['crossesBelow', 'crosses below'], ['rising', 'rising'], ['falling', 'falling'], ['other', 'other']];
 const COND_OPS = BRANCH_OPS.filter(o => o[0] !== 'other');
 const ACTIONS = [['buy', 'Buy'], ['sell', 'Sell'], ['close', 'Close position']];
@@ -146,7 +150,7 @@ function restore(from, to) {
   const x = JSON.parse(from.pop()); S().spaces = x.spaces; S().ranges = x.ranges; sel = null; selWire = null; closeEd(); render(); api.change(true);
 }
 // Every edit goes through here: snapshot, change, redraw, save, re-run.
-function edit(fn, opts = {}) { snap(); fn(W); if (opts.tidy || autoTidy()) tidy(); commit(); draw(); api.change(!!opts.full); }
+function edit(fn, opts = {}) { snap(); fn(W); if (opts.tidy || autoTidy()) tidy(); commit(); draw(); api.change(!!opts.full); rest = {}; if (root.offsetParent) wake(); }
 const autoTidy = () => matchMedia('(max-width: 700px)').matches;
 
 /* ---------- rendering ---------- */
@@ -163,9 +167,7 @@ function mount(el, a) {
         <button class="btn small" type="button" data-undo title="Undo (Ctrl+Z)">Undo</button>
         <button class="btn small" type="button" data-redo title="Redo (Ctrl+Shift+Z)">Redo</button>
         <button class="btn small" type="button" data-tidy title="Lay the trees out neatly">Tidy</button>
-        <button class="btn small" type="button" data-fit title="Fit everything in view">Fit</button>
-        <button class="btn small zbtn" type="button" data-zoom="-1" aria-label="Zoom out">−</button>
-        <button class="btn small zbtn" type="button" data-zoom="1" aria-label="Zoom in">+</button>
+        <button class="btn small" type="button" data-clear title="Remove every brick and extra Conditions brick (Undo brings them back)">Clear</button>
       </div>
     </div>
     <div class="space" tabindex="-1"><div class="stage"><svg class="wires" aria-hidden="true"></svg></div></div>
@@ -175,9 +177,8 @@ function mount(el, a) {
   root.addEventListener('click', onClick);
   root.addEventListener('input', onEdInput); root.addEventListener('change', onEdInput);
   vp.addEventListener('pointerdown', onDown);
-  vp.addEventListener('wheel', onWheel, { passive: false });
   root.addEventListener('keydown', onKey);
-  addEventListener('resize', () => { if (root.offsetParent) { sizeSpace(); placeEd(); } });
+  addEventListener('resize', () => { if (root.offsetParent) { fit(); placeEd(); } });
   document.addEventListener('pointerdown', e => { if (ed.hidden || ed.contains(e.target) || (e.target.closest && e.target.closest('.brick,.space-top,.flow-menu,.add'))) return; closeEd(); }, true);
 }
 
@@ -190,8 +191,9 @@ function render() {
   if (!root.offsetParent) { pendingRender = true; return; }
   pendingRender = false;
   draw();
+  fit();
   if (Object.keys(W.bricks).some(id => !W.layout[id]) || roots().some(r => !W.layout[r])) { tidy(true); commit(); place(); }
-  fit(false);
+  inWorld(true); wake();
 }
 function redraw() { if (!api || !S()) return; if (stale()) return render(); if (!root.offsetParent) { pendingRender = true; return; } draw(); placeEd(); }
 function shown() { if (pendingRender) requestAnimationFrame(render); }
@@ -240,14 +242,18 @@ function anchor(id, end) {
   const n = el(id); if (!n) return null; const p = pos(id);
   return end === 'out' ? { x: p.x + n.offsetWidth / 2, y: p.y + n.offsetHeight } : { x: p.x + n.offsetWidth / 2, y: p.y };
 }
+// A strand: slack ones sag a little, taut ones straighten out.
+const strand = (a, b, len, t) => { const sag = Math.max(0, LMAX - len) * .3, dy = Math.max(24, Math.abs(b.y - a.y) / 2) * (1 - t * .8); return `M${a.x},${a.y} C${a.x},${a.y + dy + sag} ${b.x},${b.y - dy + sag} ${b.x},${b.y}`; };
 const curve = (a, b) => { const dy = Math.max(24, Math.abs(b.y - a.y) / 2); return `M${a.x},${a.y} C${a.x},${a.y + dy} ${b.x},${b.y - dy} ${b.x},${b.y}`; };
 // A wire is named "child|parent", so an action with several wires in has one name per wire.
 function drawWires(temp) {
   let h = '';
   for (const [id, b] of Object.entries(W.bricks)) for (const p of ups(b)) {
     const a = anchor(p, 'out'), c = anchor(id, 'in'); if (!a || !c) continue;
-    const key = id + '|' + p, d = curve(a, c), on = selWire === key;
-    h += `<path class="hit" data-wire="${esc(key)}" d="${d}"/><path class="w${on ? ' sel' : ''}${!isRoot(p) && isLoose(p) ? ' loose' : ''}" d="${d}"/>`;
+    const key = id + '|' + p, len = Math.hypot(c.x - a.x, c.y - a.y), t = Math.max(0, Math.min(1, (len - LMAX) / (LBREAK - LMAX)));
+    const d = strand(a, c, len, t), on = selWire === key;
+    const tense = t > 0 ? ` style="stroke:color-mix(in srgb,var(--down) ${Math.round(t * 100)}%,var(--ink));stroke-width:${(2 - t * .9).toFixed(2)}"` : '';
+    h += `<path class="hit" data-wire="${esc(key)}" d="${d}"/><path class="w${on ? ' sel' : ''}${!isRoot(p) && isLoose(p) ? ' loose' : ''}" d="${d}"${on ? '' : tense}/>`;
     if (on) { const m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }; h += `<g class="cut" data-cut="${esc(key)}" transform="translate(${m.x},${m.y})"><circle r="11"/><path d="M-4,-4L4,4M4,-4L-4,4"/></g>`; }
   }
   if (temp) h += `<path class="w temp" d="${curve(temp.a, temp.b)}"/>`;
@@ -258,17 +264,14 @@ function bounds() {
   stage.querySelectorAll('.brick,.space-top').forEach(n => { const p = pos(n.dataset.id); x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + n.offsetWidth); y1 = Math.max(y1, p.y + n.offsetHeight + 34); });
   return isFinite(x0) ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: 300, y1: 200 };
 }
-// The canvas grows with the trees, up to 70% of the screen; past that it scrolls (pans) inside.
+// The space is a fixed size: the world is WORLD_W x WORLD_H, scaled to fit the page width.
 function sizeSpace() {
-  const b = bounds(), want = (b.y1 + PAD) * view.z + Math.max(0, view.y);
-  vp.style.height = Math.round(Math.max(300, Math.min(innerHeight * 0.7, want))) + 'px';
-  wires.setAttribute('width', Math.max(2000, b.x1 + 400)); wires.setAttribute('height', Math.max(1200, b.y1 + 400));
+  vp.style.height = Math.round(WORLD_H * view.z) + 'px';
+  wires.setAttribute('width', WORLD_W); wires.setAttribute('height', WORLD_H);
 }
-function fit(animate = true) {
-  const b = bounds(), Wv = vp.clientWidth || 800, H = Math.min(innerHeight * 0.7, Math.max(300, b.y1 + PAD));
-  const z = Math.max(0.4, Math.min(1, (Wv - 2 * 24) / (b.x1 - b.x0 + 1), (H - 2 * 16) / (b.y1 - b.y0 + 1)));
-  view = { z, x: (Wv - (b.x1 - b.x0) * z) / 2 - b.x0 * z, y: 16 - b.y0 * z + 8 };
-  if (animate) { stage.classList.add('anim'); setTimeout(() => stage.classList.remove('anim'), 260); }
+function fit() {
+  const narrow = matchMedia('(max-width: 700px)').matches; WORLD_W = narrow ? 520 : 1200; WORLD_H = narrow ? 780 : 640;
+  view = { x: 0, y: 0, z: (vp.clientWidth || WORLD_W) / WORLD_W };
   place(); sizeSpace();
 }
 function note() {
@@ -306,7 +309,22 @@ function tidy(silent) {
     const cx = ps.reduce((t, p) => t + W.layout[p].x + w(p) / 2, 0) / ps.length, y = Math.max(...ps.map(p => W.layout[p].y + h(p))) + GAP_Y;
     W.layout[id] = { x: Math.round(cx - w(id) / 2), y };
   });
+  inWorld(true);
   if (!silent) { stage.classList.add('anim'); setTimeout(() => stage.classList.remove('anim'), 260); }
+}
+// Keep every brick inside the world. With squeeze, a layout too wide or tall is first scaled down to fit.
+function inWorld(squeeze) {
+  const ids = Object.keys(W.layout).filter(id => el(id));
+  if (squeeze && ids.length) {
+    let x1 = 0, y1 = 0; ids.forEach(id => { const n = el(id), L = W.layout[id]; x1 = Math.max(x1, L.x + n.offsetWidth); y1 = Math.max(y1, L.y + n.offsetHeight); });
+    const kx = Math.min(1, (WORLD_W - PAD) / x1), ky = Math.min(1, (WORLD_H - EDGE * 2) / y1);
+    if (kx < 1 || ky < 1) ids.forEach(id => { const L = W.layout[id]; L.x = Math.round(L.x * kx); L.y = Math.round(L.y * ky); });
+  }
+  ids.forEach(id => clampXY(id, W.layout[id]));
+}
+function clampXY(id, L) {
+  const n = el(id); if (!n || !L) return;
+  L.x = Math.max(EDGE, Math.min(WORLD_W - n.offsetWidth - EDGE, L.x)); L.y = Math.max(EDGE, Math.min(WORLD_H - n.offsetHeight - EDGE, L.y));
 }
 
 /* ---------- adding, connecting, deleting ---------- */
@@ -345,9 +363,9 @@ function addBrick(type, parent, extra) {
     if (parent) { const sib = kidsOf(parent).filter(k => k !== id && g.layout[k]), a = anchor(parent, 'out') || { x: PAD, y: TOP };
       const right = sib.reduce((m, k) => Math.max(m, g.layout[k].x + (el(k) ? el(k).offsetWidth : 100)), -Infinity);
       g.layout[id] = { x: isFinite(right) ? right + GAP_X : a.x - 50, y: (isRoot(parent) ? TOP : a.y + GAP_Y) };
-    } else g.layout[id] = { x: Math.round((-view.x + 40) / view.z), y: Math.round((-view.y + TOP) / view.z) };
+    } else g.layout[id] = { x: PAD, y: TOP };
   });
-  sel = id; draw(); openEd(id); return id;
+  inWorld(); sel = id; draw(); wake(); openEd(id); return id;
 }
 function removeBrick(id) {
   edit(g => { for (const b of Object.values(g.bricks)) if (ups(b).includes(id)) setUps(b, ups(b).filter(p => p !== id)); delete g.bricks[id]; delete g.layout[id]; delete g.home[id]; });
@@ -373,8 +391,8 @@ function addRoot() {
   snap();
   const s = S(); let n = 1; while (s.spaces.some(sp => sp.id === 's' + n)) n++;
   const sp = { id: 's' + n, title: null, primary: null, bricks: {}, layout: {} }; s.spaces.push(sp);
-  const b = bounds(); W.layout[rootOf(sp)] = { x: Math.round(b.x1 + ROOT_GAP), y: 24 };
-  commit(); sel = rootOf(sp); draw(); fit(); openEd(sel); api.change(true);
+  const b = bounds(); W.layout[rootOf(sp)] = { x: Math.round(Math.min(b.x1 + ROOT_GAP, WORLD_W - 260)), y: 24 };
+  commit(); sel = rootOf(sp); draw(); inWorld(); place(); wake(); openEd(sel); api.change(true);
 }
 // Removing a Conditions brick leaves its tree in place, loose, so nothing is lost by accident (Undo brings it back).
 function removeRoot(R) {
@@ -385,6 +403,15 @@ function removeRoot(R) {
   delete W.layout[R]; s.spaces.splice(k, 1);
   commit(); sel = null; closeEd(); draw(); api.change(true);
   api.toast('Removed those conditions. Their bricks are still here, not connected.');
+}
+
+// Empty the canvas: every brick goes, and only the first Conditions brick stays. Undo brings it all back.
+function clearAll() {
+  const s = S(); if (!Object.keys(W.bricks).length && s.spaces.length < 2) return;
+  snap();
+  s.spaces.splice(1); W.bricks = {}; W.home = {}; const R = rootOf(s.spaces[0]); W.layout = { [R]: W.layout[R] || { x: PAD, y: 24 } };
+  rest = {}; vel = {}; sel = null; selWire = null; closeEd();
+  commit(); draw(); api.change(true); api.toast('Cleared the canvas. Undo brings it back.');
 }
 
 /* ---------- the + menu ---------- */
@@ -523,9 +550,8 @@ function onClick(e) {
   if (bt && bt.dataset.new) { closeMenu(); return addBrick(bt.dataset.new, null); }
   if (bt && bt.dataset.undo != null) return restore(undo, redo);
   if (bt && bt.dataset.redo != null) return restore(redo, undo);
-  if (bt && bt.dataset.tidy != null) { edit(() => {}, { tidy: true }); fit(); return; }
-  if (bt && bt.dataset.fit != null) return fit();
-  if (bt && bt.dataset.zoom) return zoomAt(+bt.dataset.zoom > 0 ? 1.2 : 1 / 1.2, vp.clientWidth / 2, vp.clientHeight / 2);
+  if (bt && bt.dataset.tidy != null) { edit(() => {}, { tidy: true }); return; }
+  if (bt && bt.dataset.clear != null) return clearAll();
   if (bt && bt.dataset.edclose != null) return closeEd();
   if (bt && bt.dataset.delbrick != null) return removeBrick(edFor);
   if (bt && bt.dataset.delroot != null) return removeRoot(edFor);
@@ -533,61 +559,114 @@ function onClick(e) {
   const cutG = t.closest && t.closest('[data-cut]'); if (cutG) return cut(cutG.dataset.cut);
 }
 
-/* ---------- pointer: drag bricks, draw wires, pan, pinch ---------- */
+/* ---------- physics ----------
+   Grab a brick and everything under it follows on its strands like a rope, swinging and settling back into
+   shape. The strand above the brick you hold has a longest length: past it the strand stretches and reddens,
+   and at LBREAK it snaps, which disconnects that link (Undo puts it back). Bricks push apart instead of
+   overlapping and stay inside the space. Velocities live here; positions are W.layout (top-left corners). */
+let vel = {}, rest = {}, held = null, simOn = false, simIdle = 0, snapped = false;
+const ids = () => roots().concat(Object.keys(W.bricks)).filter(id => W.layout[id] && el(id));
+const size = id => { const n = el(id); return n ? { w: n.offsetWidth, h: n.offsetHeight } : { w: 90, h: 40 }; };
+const firstUp = id => isRoot(id) ? null : ups(B(id)).find(p => W.layout[p]) || null;
+// remember the shape of the trees: where each brick sits relative to its parent
+function memoShape() { rest = {}; for (const id of Object.keys(W.bricks)) { const p = firstUp(id); if (p) rest[id] = { x: W.layout[id].x - W.layout[p].x, y: W.layout[id].y - W.layout[p].y }; } }
+function wake() { simIdle = 0; if (!simOn) { simOn = true; requestAnimationFrame(tick); } }
+function tick() {
+  if (!root.offsetParent) { simOn = false; return; }
+  const moved = stepSim();
+  place();
+  if (held || moved) simIdle = 0; else simIdle++;
+  if (simIdle > 8) { simOn = false; if (snapped || settleDirty) { settleDirty = false; const full = snapped; snapped = false; changed(full); draw(); } return; }
+  requestAnimationFrame(tick);
+}
+let settleDirty = false;
+function stepSim() {
+  const all = ids(), sz = {}; all.forEach(id => { sz[id] = size(id); vel[id] = vel[id] || { x: 0, y: 0 }; });
+  const L = id => W.layout[id], isHeld = id => held && held.id === id;
+  let motion = 0;
+  for (const id of all) {
+    const p = L(id), v = vel[id];
+    if (isHeld(id)) { v.x = held.x - p.x; v.y = held.y - p.y; p.x = held.x; p.y = held.y; motion += Math.abs(v.x) + Math.abs(v.y); continue; }
+    // shape memory: drift back to where it sat relative to its parent
+    const up = firstUp(id), r = rest[id];
+    if (up && r) { v.x += (L(up).x + r.x - p.x) * SHAPE; v.y += (L(up).y + r.y - p.y) * SHAPE; }
+    v.x *= DAMP; v.y *= DAMP; p.x += v.x; p.y += v.y; motion += Math.abs(v.x) + Math.abs(v.y);
+  }
+  const out = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y + sz[id].h }), inn = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y });
+  const links = []; for (const id of Object.keys(W.bricks)) for (const p of ups(B(id))) if (sz[id] && sz[p]) links.push([p, id]);
+  // rope: a strand longer than LMAX pulls its lower brick along, unless that brick is the one held
+  for (let it = 0; it < 6; it++) for (const [p, c] of links) {
+    if (isHeld(c)) continue;
+    const a = out(p), b = inn(c), dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d <= LMAX) continue;
+    const k = (d - LMAX) / d; L(c).x -= dx * k; L(c).y -= dy * k; vel[c].x -= dx * k * .5; vel[c].y -= dy * k * .5; motion += d - LMAX;
+  }
+  // bricks push apart (the held one stays put)
+  for (let it = 0; it < 2; it++) for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const A = all[i], C = all[j], pa = L(A), pc = L(C);
+    const ox = (sz[A].w + sz[C].w) / 2 + 10 - Math.abs(pa.x + sz[A].w / 2 - pc.x - sz[C].w / 2), oy = (sz[A].h + sz[C].h) / 2 + 10 - Math.abs(pa.y + sz[A].h / 2 - pc.y - sz[C].h / 2);
+    if (ox <= 0 || oy <= 0) continue;
+    const wa = isHeld(A) ? 0 : isHeld(C) ? 1 : .5, wc = 1 - wa;
+    if (ox < oy) { const sx = Math.sign(pa.x + sz[A].w / 2 - pc.x - sz[C].w / 2) || 1; pa.x += sx * ox * wa; pc.x -= sx * ox * wc; }
+    else { const sy = Math.sign(pa.y + sz[A].h / 2 - pc.y - sz[C].h / 2) || 1; pa.y += sy * oy * wa; pc.y -= sy * oy * wc; }
+    motion += Math.min(ox, oy) * .1;
+  }
+  // borders: bricks stop at the edge of the space
+  for (const id of all) {
+    const p = L(id), v = vel[id], x1 = WORLD_W - sz[id].w - EDGE, y1 = WORLD_H - sz[id].h - EDGE;
+    if (p.x < EDGE) { p.x = EDGE; v.x *= -.3; } if (p.x > x1) { p.x = x1; v.x *= -.3; }
+    if (p.y < EDGE) { p.y = EDGE; v.y *= -.3; } if (p.y > y1) { p.y = y1; v.y *= -.3; }
+    p.x = Math.round(p.x * 10) / 10; p.y = Math.round(p.y * 10) / 10;
+    if (isHeld(id)) { held.x = p.x; held.y = p.y; }
+  }
+  // a strand pulled from its lower end snaps past LBREAK
+  if (held && !isRoot(held.id) && B(held.id)) for (const p of ups(B(held.id)).slice()) {
+    if (!sz[p]) continue; const a = out(p), b = inn(held.id);
+    if (Math.hypot(b.x - a.x, b.y - a.y) >= LBREAK) {
+      setUps(B(held.id), ups(B(held.id)).filter(x => x !== p)); snapped = true; delete rest[held.id];
+      api.toast(label(B(held.id)) + ' snapped off ' + (isRoot(p) ? 'its conditions' : label(B(p))) + ' and is disconnected. Undo puts it back.');
+      commit(); draw(); el(held.id) && el(held.id).classList.add('dragging');
+    }
+  }
+  return motion > 0.5;
+}
+
+/* ---------- pointer: drag bricks, draw wires ---------- */
 const pts = new Map(); let gest = null;
 function toStage(cx, cy) { const r = vp.getBoundingClientRect(); return { x: (cx - r.left - view.x) / view.z, y: (cy - r.top - view.y) / view.z }; }
 function onDown(e) {
   if (e.button > 0) return;
   if (e.target.closest('.add,.flow-menu')) return;
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pts.size === 2) {          // two fingers: pinch to zoom
-    const [a, b] = [...pts.values()]; gest = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, vx: view.x, vy: view.y }; return;
-  }
-  const touch = e.pointerType === 'touch';
   const port = e.target.closest('[data-port]'), brick = e.target.closest('.brick,.space-top'), wire = e.target.closest('[data-wire]');
-  vp.setPointerCapture(e.pointerId);
+  if (port || brick) vp.setPointerCapture(e.pointerId);
   if (port) { e.preventDefault(); gest = { type: 'wire', from: port.dataset.port, id: e.pointerId }; return; }
   if (wire) { selWire = wire.dataset.wire; sel = null; closeEd(); draw(); return; }
   if (brick) {
     const id = brick.dataset.id, start = toStage(e.clientX, e.clientY);
-    gest = { type: 'press', id, sx: e.clientX, sy: e.clientY, start, alt: e.altKey, touch, t: Date.now(), pid: e.pointerId };
-    if (touch) gest.timer = setTimeout(() => { if (gest && gest.type === 'press') { startDrag(gest); navigator.vibrate && navigator.vibrate(10); } }, 300);
+    gest = { type: 'press', id, sx: e.clientX, sy: e.clientY, start, t: Date.now(), pid: e.pointerId };
     return;
   }
-  // empty canvas: pan
   if (selWire || sel) { selWire = null; sel = null; closeEd(); draw(); }
-  gest = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
-  vp.classList.add('panning');
+  gest = null;
 }
 function startDrag(g) {
-  if (g.timer) clearTimeout(g.timer);
-  // a Conditions brick carries its whole tree; Alt-drag moves one brick alone
-  const ids = isRoot(g.id) ? [g.id].concat(Object.keys(W.bricks).filter(k => rootsOf(k).has(g.id))) : g.alt ? [g.id] : Object.keys(W.bricks).filter(k => isUnder(k, g.id));
-  snap();
-  g.type = 'drag'; g.ids = ids; g.orig = Object.fromEntries(ids.map(k => [k, Object.assign({}, pos(k))]));
-  ids.forEach(k => { const n = el(k); if (n) n.classList.add('dragging'); });
-  closeEd();
+  snap(); memoShape();
+  const p = pos(g.id); g.type = 'drag'; g.off = { x: g.start.x - p.x, y: g.start.y - p.y };
+  held = { id: g.id, x: p.x, y: p.y };
+  const n = el(g.id); if (n) n.classList.add('dragging');
+  closeEd(); wake();
 }
 function onMove(e) {
   if (!pts.has(e.pointerId)) return;
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const g = gest; if (!g) return;
-  if (g.type === 'pinch' && pts.size >= 2) {
-    const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), r = vp.getBoundingClientRect();
-    const z = Math.max(0.3, Math.min(2, g.z * d / g.d)), mx = g.mx - r.left, my = g.my - r.top;
-    view = { z, x: mx - (mx - g.vx) * z / g.z + ((a.x + b.x) / 2 - g.mx), y: my - (my - g.vy) * z / g.z + ((a.y + b.y) / 2 - g.my) }; place(); return;
-  }
-  if (g.type === 'pan') { view.x = g.vx + e.clientX - g.sx; view.y = g.vy + e.clientY - g.sy; place(); return; }
   if (g.type === 'press') {
-    const moved = Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 5;
-    if (!moved) return;
-    if (g.touch) { clearTimeout(g.timer); Object.assign(g, { type: 'pan', vx: view.x, vy: view.y }); vp.classList.add('panning'); return; }   // a quick swipe on a brick pans
+    if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) <= 5) return;
     startDrag(g);
   }
   if (g.type === 'drag') {
-    const p = toStage(e.clientX, e.clientY), dx = p.x - g.start.x, dy = p.y - g.start.y;
-    g.ids.forEach(k => { const o = g.orig[k]; W.layout[k] = { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }; });
-    place(); g.moved = true;
+    const p = toStage(e.clientX, e.clientY); held.x = p.x - g.off.x; held.y = p.y - g.off.y;
     // a loose brick dropped near an output dot will connect there
     if (B(g.id) && !ups(B(g.id)).length) hiliteTarget(nearPort(g.id));
     return;
@@ -607,37 +686,23 @@ function nearPort(id) {
 function onUp(e) {
   if (!pts.has(e.pointerId)) return;
   pts.delete(e.pointerId);
-  const g = gest; vp.classList.remove('panning');
-  if (!g) return;
-  if (g.type === 'pinch') { if (pts.size === 0) { gest = null; sizeSpace(); } return; }
+  const g = gest; if (!g) return;
   gest = null; hiliteTarget(null);
-  if (g.timer) clearTimeout(g.timer);
   if (g.type === 'press') { sel = g.id; selWire = null; draw(); openEd(g.id); const n = el(g.id); if (n) n.focus({ preventScroll: true }); return; }
   if (g.type === 'drag') {
-    stage.querySelectorAll('.dragging').forEach(n => n.classList.remove('dragging'));
+    { const up = firstUp(g.id); if (up) rest[g.id] = { x: W.layout[g.id].x - W.layout[up].x, y: W.layout[g.id].y - W.layout[up].y }; }
+    held = null; stage.querySelectorAll('.dragging').forEach(n => n.classList.remove('dragging'));
     const b = B(g.id);
-    if (b && !ups(b).length) { const t = nearPort(g.id); if (t) { b.parent = t; if (autoTidy()) tidy(); } }
-    draw(); changed(false); return;
+    if (b && !ups(b).length) { const t = nearPort(g.id); if (t) { b.parent = t; snapped = true; draw(); } }
+    settleDirty = true; wake(); return;
   }
   if (g.type === 'wire') {
     drawWires();
     const over = document.elementFromPoint(e.clientX, e.clientY), bk = over && over.closest && over.closest('.brick');
     if (bk && bk.dataset.id !== g.from) connect(g.from, bk.dataset.id);
-    return;
   }
-  if (g.type === 'pan') sizeSpace();
 }
 addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);
-
-function zoomAt(f, mx, my) {
-  const z = Math.max(0.3, Math.min(2, view.z * f)); view = { z, x: mx - (mx - view.x) * z / view.z, y: my - (my - view.y) * z / view.z };
-  place(); sizeSpace(); placeEd();
-}
-// Pinch on a trackpad (or Ctrl + scroll) zooms; plain scrolling still scrolls the page.
-function onWheel(e) {
-  if (!(e.ctrlKey || e.metaKey)) return;
-  e.preventDefault(); const r = vp.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY / 300), e.clientX - r.left, e.clientY - r.top);
-}
 
 /* ---------- keyboard ---------- */
 function onKey(e) {
@@ -650,7 +715,7 @@ function onKey(e) {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel = id; draw(); openEd(id); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return isRoot(id) ? removeRoot(id) : removeBrick(id); }
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (d) { e.preventDefault(); const step = e.shiftKey ? 40 : 10; snap(); const p = Object.assign({}, pos(id)); p.x += d[0] * step; p.y += d[1] * step; W.layout[id] = p; place(); el(id).focus(); changed(false); return; }
+    if (d) { e.preventDefault(); const step = e.shiftKey ? 40 : 10; snap(); const p = Object.assign({}, pos(id)); p.x += d[0] * step; p.y += d[1] * step; clampXY(id, p); W.layout[id] = p; rest = {}; place(); wake(); el(id).focus(); changed(false); return; }
     if (e.key === '+' || e.key === '=') { const a = t.querySelector('[data-add]'); if (a) { e.preventDefault(); addMenu(id, a); } }
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selWire) { e.preventDefault(); cut(selWire); }
