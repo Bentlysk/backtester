@@ -12,12 +12,13 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const clone = o => JSON.parse(JSON.stringify(o));
 const fmtInt = n => Number(n || 0).toLocaleString('en-US');
 const GAP_X = 28, GAP_Y = 64, PAD = 40, TOP = 112, ROOT_GAP = 80;   // TOP: room for the Conditions brick above the first row
-// The space is a fixed world, scaled to the page width. Strands have a longest length (LMAX); one pulled from
-// its lower end stretches, reddens, and snaps at LBREAK.
+// The space is a fixed world, scaled to the page width. Each strand gets its own comfortable length when it is
+// made (from how far apart its bricks are then) and keeps it for life; one pulled from its lower end
+// stretches past that, reddens, and snaps STRETCH further on.
 // The desktop world is 1500x800 drawn at the page's width, so bricks and strands show at about 80% of
 // their CSS size while the space on the page stays as big as before. A phone gets a narrower, taller space.
 let WORLD_W = 1500, WORLD_H = 800;
-const EDGE = 16, LMAX = 150, LBREAK = 250, TUG = 0.05, TUG_MAX = 48, ROPE = 0.3, SLACK = 1.3, RECOIL_MS = 280;
+const EDGE = 16, LMAX = 150, STRETCH = 100, LMIN = 90, TUG = 0.05, TUG_MAX = 48, ROPE = 0.3, SLACK = 1.3, RECOIL_MS = 280;
 const BRANCH_OPS = [['gt', 'above'], ['lt', 'below'], ['gte', 'at or above'], ['lte', 'at or below'], ['crossesAbove', 'crosses above'], ['crossesBelow', 'crosses below'], ['rising', 'rising'], ['falling', 'falling'], ['other', 'other']];
 const COND_OPS = BRANCH_OPS.filter(o => o[0] !== 'other');
 const ACTIONS = [['buy', 'Buy'], ['sell', 'Sell'], ['close', 'Close position']];
@@ -51,7 +52,10 @@ function load() {
     for (const [id, b0] of Object.entries(sp.bricks || {})) {
       const b = clone(b0); setUps(b, ups(b0).map(p => p === 'space' ? R : ren[p] || p));
       W.bricks[ren[id]] = b; W.home[ren[id]] = sp.id;
-      if (sp.layout && sp.layout[id]) W.layout[ren[id]] = Object.assign({}, sp.layout[id]);
+      if (sp.layout && sp.layout[id]) {
+        const L = W.layout[ren[id]] = Object.assign({}, sp.layout[id]);
+        if (L.len) L.len = Object.fromEntries(Object.entries(L.len).map(([p, v]) => [p === 'space' ? R : ren[p] || p, v]));
+      }
     }
     if (sp.layout && sp.layout.space) W.layout[R] = Object.assign({}, sp.layout.space);
   }
@@ -72,7 +76,8 @@ function commit() {
     const rs = [...rootsOf(id)], sid = rs.length ? rs[0].slice(1) : (per[W.home[id]] ? W.home[id] : first.id);
     W.home[id] = sid;
     const out = clone(b); setUps(out, ups(b).map(p => isRoot(p) ? 'space' : p));
-    per[sid].bricks[id] = out; if (W.layout[id]) per[sid].layout[id] = Object.assign({}, W.layout[id]);
+    per[sid].bricks[id] = out;
+    if (W.layout[id]) { const L = per[sid].layout[id] = Object.assign({}, W.layout[id]); if (L.len) L.len = Object.fromEntries(Object.entries(L.len).map(([p, v]) => [isRoot(p) ? 'space' : p, v])); }
   }
   for (const sp of s.spaces) { sp.bricks = per[sp.id].bricks; sp.layout = per[sp.id].layout; if (W.layout[rootOf(sp)]) sp.layout.space = Object.assign({}, W.layout[rootOf(sp)]); }
   loadedFor = s; loadedSpaces = s.spaces;
@@ -227,7 +232,20 @@ function draw() {
     const id = n.dataset.id, w0 = was[id], w1 = n.offsetWidth, L = W.layout[id];
     if (w0 && w1 && w0 !== w1 && L) L.x = Math.round(L.x + (w0 - w1) / 2);
   });
-  place(); sizeSpace(); note();
+  place(); sizeSpace(); note(); setLens();
+}
+// A strand's length for life: set the first time it is drawn, a little longer than the gap it spans then,
+// so a new strand is always slack and never starts out red. Lengths of strands that no longer exist go.
+const slen = (c, p) => { const L = W.layout[c]; return (L && L.len && L.len[p]) || LMAX; };
+function setLens() {
+  for (const [id, b] of Object.entries(W.bricks)) {
+    const L = W.layout[id]; if (!L) continue; const ps = ups(b);
+    if (L.len) { for (const p of Object.keys(L.len)) if (!ps.includes(p)) delete L.len[p]; if (!Object.keys(L.len).length) delete L.len; }
+    for (const p of ps) {
+      if (L.len && L.len[p]) continue; const a = anchor(p, 'out'), c = anchor(id, 'in'); if (!a || !c) continue;
+      (L.len = L.len || {})[p] = Math.round(Math.max(LMIN, Math.hypot(c.x - a.x, c.y - a.y) * 1.15 + 20));
+    }
+  }
 }
 function pos(id) { return W.layout[id] || (isRoot(id) ? { x: PAD, y: 24 } : { x: PAD, y: TOP }); }
 function el(id) { return stage.querySelector(`[data-id="${CSS.escape(id)}"]`); }
@@ -247,15 +265,15 @@ function anchor(id, end) {
 }
 const swing = (top, h, deg) => { const r = (deg || 0) * Math.PI / 180; return { x: top.x - Math.sin(r) * h, y: top.y + Math.cos(r) * h }; };
 // A strand: slack ones sag a little, taut ones straighten out.
-const strand = (a, b, len, t) => { const sag = Math.max(0, LMAX - len) * .3, dy = Math.max(24, Math.abs(b.y - a.y) / 2) * (1 - t * .8); return `M${a.x},${a.y} C${a.x},${a.y + dy + sag} ${b.x},${b.y - dy + sag} ${b.x},${b.y}`; };
+const strand = (a, b, len, t, max) => { const sag = Math.min(40, Math.max(0, max - len) * .3), dy = Math.max(24, Math.abs(b.y - a.y) / 2) * (1 - t * .8); return `M${a.x},${a.y} C${a.x},${a.y + dy + sag} ${b.x},${b.y - dy + sag} ${b.x},${b.y}`; };
 const curve = (a, b) => { const dy = Math.max(24, Math.abs(b.y - a.y) / 2); return `M${a.x},${a.y} C${a.x},${a.y + dy} ${b.x},${b.y - dy} ${b.x},${b.y}`; };
 // A wire is named "child|parent", so an action with several wires in has one name per wire.
 function drawWires(temp) {
   let h = '';
   for (const [id, b] of Object.entries(W.bricks)) for (const p of ups(b)) {
     const a = anchor(p, 'out'), c = anchor(id, 'in'); if (!a || !c) continue;
-    const key = id + '|' + p, len = Math.hypot(c.x - a.x, c.y - a.y), t = Math.max(0, Math.min(1, (len - LMAX) / (LBREAK - LMAX)));
-    const d = strand(a, c, len, t), on = selWire === key;
+    const key = id + '|' + p, len = Math.hypot(c.x - a.x, c.y - a.y), max = slen(id, p), t = Math.max(0, Math.min(1, (len - max) / STRETCH));
+    const d = strand(a, c, len, t, max), on = selWire === key;
     const tense = t > 0 ? ` style="stroke:color-mix(in srgb,var(--down) ${Math.round(t * 100)}%,var(--ink));stroke-width:${(2 - t * .9).toFixed(2)}"` : '';
     h += `<path class="hit" data-wire="${esc(key)}" d="${d}"/><path class="w${on ? ' sel' : ''}${!isRoot(p) && isLoose(p) ? ' loose' : ''}" d="${d}"${on ? '' : tense}/>`;
     if (on) { const m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }; h += `<g class="cut" data-cut="${esc(key)}" transform="translate(${m.x},${m.y})"><circle r="11"/><path d="M-4,-4L4,4M4,-4L-4,4"/></g>`; }
@@ -321,6 +339,13 @@ function tidy(silent) {
     const cx = ps.reduce((t, p) => t + W.layout[p].x + w(p) / 2, 0) / ps.length, y = Math.max(...ps.map(p => W.layout[p].y + h(p))) + GAP_Y;
     W.layout[id] = { x: Math.round(cx - w(id) / 2), y };
   });
+  // centre the whole layout across the space, so a single Conditions brick sits top centre
+  const laid = Object.keys(W.layout).filter(id => isRoot(id) || W.bricks[id]);
+  if (laid.length) {
+    const x0 = Math.min(...laid.map(id => W.layout[id].x)), x1 = Math.max(...laid.map(id => W.layout[id].x + w(id)));
+    const dx = Math.round(Math.max(PAD - x0, (WORLD_W - (x1 - x0)) / 2 - x0));
+    laid.forEach(id => { W.layout[id].x += dx; });
+  }
   inWorld(true);
   if (!silent) { stage.classList.add('anim'); setTimeout(() => stage.classList.remove('anim'), 260); }
 }
@@ -421,7 +446,8 @@ function removeRoot(R) {
 function clearAll() {
   const s = S(); if (!Object.keys(W.bricks).length && s.spaces.length < 2) return;
   snap();
-  s.spaces.splice(1); W.bricks = {}; W.home = {}; const R = rootOf(s.spaces[0]); W.layout = { [R]: W.layout[R] || { x: PAD, y: 24 } };
+  s.spaces.splice(1); W.bricks = {}; W.home = {}; const R = rootOf(s.spaces[0]), n = el(R);
+  W.layout = { [R]: { x: Math.round((WORLD_W - (n ? n.offsetWidth : 120)) / 2), y: 24 } };   // Conditions go back to top centre
   vel = {}; tilt = {}; recoils = []; sel = null; selWire = null; closeEd();
   commit(); draw(); api.change(true); api.toast('Cleared the canvas. Undo brings it back.');
 }
@@ -574,7 +600,7 @@ function onClick(e) {
 /* ---------- physics ----------
    Grab a brick and everything under it follows on its strands like a rope dragged through sand. Bricks stay
    where they end up; only their tilt settles back upright. The strand above the brick you hold has a longest length: past it the strand stretches and reddens,
-   and at LBREAK it snaps, which disconnects that link (Undo puts it back). Bricks push apart instead of
+   and STRETCH further on it snaps, which disconnects that link (Undo puts it back). Bricks push apart instead of
    overlapping and stay inside the space. Velocities live here; positions are W.layout (top-left corners). */
 let tilt = {}, vel = {}, recoils = [], start = {}, held = null, simOn = false, snapped = false;
 const ids = () => roots().concat(Object.keys(W.bricks)).filter(id => W.layout[id] && el(id));
@@ -600,15 +626,15 @@ function stepSim() {
   if (held && L(held.id)) { L(held.id).x = held.x; L(held.id).y = held.y; }
   const out = id => swing({ x: L(id).x + sz[id].w / 2, y: L(id).y }, sz[id].h, tilt[id]), inn = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y });
   const links = []; for (const id of Object.keys(W.bricks)) for (const p of ups(B(id))) if (sz[id] && sz[p]) links.push([p, id]);
-  // rope: a strand longer than LMAX pulls its lower brick along, unless that brick is the one held
-  // a strand past LMAX drags its brick part of the way each frame, so it trails as if through sand, and past
-  // LMAX * SLACK it goes taut and drags the brick outright; a slack strand exerts no pull at all
+  // rope: a strand longer than its length pulls its lower brick along, unless that brick is the one held
+  // a strand past its length drags its brick part of the way each frame, so it trails as if through sand, and past
+  // its length * SLACK it goes taut and drags the brick outright; a slack strand exerts no pull at all
   for (const [p, c] of links) {
     if (isHeld(c)) continue;
     const a = out(p), b = inn(c), dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-    if (d <= LMAX) continue;
-    const k = (d - LMAX) / d * ROPE; L(c).x -= dx * k; L(c).y -= dy * k;
-    const hard = d - LMAX * SLACK; if (hard > 0) { L(c).x -= dx / d * hard; L(c).y -= dy / d * hard; }
+    const max = slen(c, p); if (d <= max) continue;
+    const k = (d - max) / d * ROPE; L(c).x -= dx * k; L(c).y -= dy * k;
+    const hard = d - max * SLACK; if (hard > 0) { L(c).x -= dx / d * hard; L(c).y -= dy / d * hard; }
   }
   // bricks push apart (the held one stays put)
   for (let it = 0; it < 2; it++) for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
@@ -640,18 +666,19 @@ function stepSim() {
     const want = Math.max(-22, Math.min(22, v.x * 1.6)), a = tilt[id] || 0;
     const na = a + (want - a) * .15; tilt[id] = Math.abs(na) < .05 && Math.abs(want) < .05 ? 0 : na; motion += Math.abs(na) * .05;
   }
-  // a strand pulled from its lower end snaps past LBREAK
+  // a strand pulled from its lower end snaps STRETCH past its length
   if (held && !isRoot(held.id) && B(held.id)) for (const p of ups(B(held.id)).slice()) {
     if (!sz[p]) continue; const a = out(p), b = inn(held.id), dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
     // while it stretches, the strand tugs the brick above toward the one being pulled off, a little way at most
-    if (d > LMAX && !isRoot(p) && start[p]) {
-      const k = (d - LMAX) / d * TUG, P = L(p), s0 = start[p], bx = P.x, by = P.y;
+    const max = slen(held.id, p);
+    if (d > max && !isRoot(p) && start[p]) {
+      const k = (d - max) / d * TUG, P = L(p), s0 = start[p], bx = P.x, by = P.y;
       P.x += dx * k; P.y += dy * k;
       const ox = P.x - s0.x, oy = P.y - s0.y, o = Math.hypot(ox, oy);
       if (o > TUG_MAX) { P.x = s0.x + ox / o * TUG_MAX; P.y = s0.y + oy / o * TUG_MAX; }
       motion += Math.abs(P.x - bx) + Math.abs(P.y - by);
     }
-    if (d >= LBREAK) {
+    if (d >= max + STRETCH) {
       // the two broken ends whip back into their bricks
       recoils.push({ p, c: held.id, t0: performance.now() });
       setUps(B(held.id), ups(B(held.id)).filter(x => x !== p)); snapped = true;
