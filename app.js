@@ -265,9 +265,9 @@ function fetchStorage() {
 const fmtBytes = v => !v ? '0 MB' : v >= 1073741824 ? (v / 1073741824).toFixed(1).replace(/\.0$/, '') + ' GB' : v >= 1048576 ? (v / 1048576).toFixed(1).replace(/\.0$/, '') + ' MB' : Math.max(1, Math.round(v / 1024)) + ' KB';
 const qPct = p => p > 0 && p < 1 ? 'under 1%' : Math.min(100, Math.round(p)) + '%';
 function quotaHTML() {
-  const { used, quota, pct } = storageUse(), full = used >= quota, high = pct >= 90;
+  const { used, quota, pct } = storageUse(), full = used >= quota, high = pct >= 90, mid = !high && pct >= 75;
   const msg = full ? 'Storage is full. Delete files to upload more.' : high ? 'Almost full. Delete files you no longer need to make room.' : '';
-  return `<div class="quota${high ? ' high' : ''}"><div class="q-top"><span id="q-l">Storage used</span><span class="q-n">${fmtBytes(used)} of ${fmtBytes(quota)} · ${qPct(pct)}</span></div>
+  return `<div class="quota${high ? ' high' : mid ? ' mid' : ''}"><div class="q-top"><span id="q-l">Storage used</span><span class="q-n">${fmtBytes(used)} of ${fmtBytes(quota)} · ${qPct(pct)}</span></div>
     <div class="q-bar" role="meter" aria-labelledby="q-l" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.round(pct))}" aria-valuetext="${qPct(pct)} of ${fmtBytes(quota)} used"><i style="width:${Math.min(100, pct > 0 ? Math.max(pct, 1.5) : 0).toFixed(1)}%"></i></div>
     ${msg ? `<p class="q-msg">${msg}</p>` : ''}</div>`;
 }
