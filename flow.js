@@ -15,7 +15,7 @@ const GAP_X = 28, GAP_Y = 64, PAD = 40, TOP = 112, ROOT_GAP = 80;   // TOP: room
 // The space is a fixed world, scaled to the page width. Strands have a longest length (LMAX); one pulled from
 // its lower end stretches, reddens, and snaps at LBREAK.
 let WORLD_W = 1200, WORLD_H = 640;   // a phone gets a narrower, taller space (see fit)
-const EDGE = 16, LMAX = 150, LBREAK = 250, DAMP = 0.5, TUG = 0.035, TUG_MAX = 48, ROPE = 0.06, SLACK = 1.3, RECOIL_MS = 280;
+const EDGE = 16, LMAX = 150, LBREAK = 250, TUG = 0.05, TUG_MAX = 48, ROPE = 0.3, SLACK = 1.3, RECOIL_MS = 280;
 const BRANCH_OPS = [['gt', 'above'], ['lt', 'below'], ['gte', 'at or above'], ['lte', 'at or below'], ['crossesAbove', 'crosses above'], ['crossesBelow', 'crosses below'], ['rising', 'rising'], ['falling', 'falling'], ['other', 'other']];
 const COND_OPS = BRANCH_OPS.filter(o => o[0] !== 'other');
 const ACTIONS = [['buy', 'Buy'], ['sell', 'Sell'], ['close', 'Close position']];
@@ -592,23 +592,19 @@ let settleDirty = false;
 function stepSim() {
   const all = ids(), sz = {}; all.forEach(id => { sz[id] = size(id); vel[id] = vel[id] || { x: 0, y: 0 }; });
   const L = id => W.layout[id], isHeld = id => held && held.id === id;
-  let motion = 0;
-  for (const id of all) {
-    const p = L(id), v = vel[id];
-    if (isHeld(id)) { v.x = held.x - p.x; v.y = held.y - p.y; p.x = held.x; p.y = held.y; motion += Math.abs(v.x) + Math.abs(v.y); continue; }
-    // shape memory: drift back to where it sat relative to its parent
-    v.x *= DAMP; v.y *= DAMP; p.x += v.x; p.y += v.y; motion += Math.abs(v.x) + Math.abs(v.y);
-  }
+  // bricks sit in sand: no momentum, so a brick moves only while something pushes or pulls it this frame
+  let motion = 0; const prev = {}; all.forEach(id => { prev[id] = { x: L(id).x, y: L(id).y }; });
+  if (held && L(held.id)) { L(held.id).x = held.x; L(held.id).y = held.y; }
   const out = id => swing({ x: L(id).x + sz[id].w / 2, y: L(id).y }, sz[id].h, tilt[id]), inn = id => ({ x: L(id).x + sz[id].w / 2, y: L(id).y });
   const links = []; for (const id of Object.keys(W.bricks)) for (const p of ups(B(id))) if (sz[id] && sz[p]) links.push([p, id]);
   // rope: a strand longer than LMAX pulls its lower brick along, unless that brick is the one held
-  // the strand is elastic: past LMAX it tugs the brick, which follows heavily, as if through sand, and only
-  // past LMAX * SLACK does it go taut and drag the brick outright
+  // a strand past LMAX drags its brick part of the way each frame, so it trails as if through sand, and past
+  // LMAX * SLACK it goes taut and drags the brick outright; a slack strand exerts no pull at all
   for (const [p, c] of links) {
     if (isHeld(c)) continue;
     const a = out(p), b = inn(c), dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
     if (d <= LMAX) continue;
-    const k = (d - LMAX) / d; vel[c].x -= dx * k * ROPE; vel[c].y -= dy * k * ROPE; motion += d - LMAX;
+    const k = (d - LMAX) / d * ROPE; L(c).x -= dx * k; L(c).y -= dy * k;
     const hard = d - LMAX * SLACK; if (hard > 0) { L(c).x -= dx / d * hard; L(c).y -= dy / d * hard; }
   }
   // bricks push apart (the held one stays put)
@@ -623,29 +619,31 @@ function stepSim() {
   }
   // borders: bricks stop at the edge of the space
   for (const id of all) {
-    const p = L(id), v = vel[id], x1 = WORLD_W - sz[id].w - EDGE, y1 = WORLD_H - sz[id].h - EDGE;
-    if (p.x < EDGE) { p.x = EDGE; v.x = 0; } if (p.x > x1) { p.x = x1; v.x = 0; }
-    if (p.y < EDGE) { p.y = EDGE; v.y = 0; } if (p.y > y1) { p.y = y1; v.y = 0; }
+    const p = L(id), x1 = WORLD_W - sz[id].w - EDGE, y1 = WORLD_H - sz[id].h - EDGE;
+    if (p.x < EDGE) p.x = EDGE; if (p.x > x1) p.x = x1;
+    if (p.y < EDGE) p.y = EDGE; if (p.y > y1) p.y = y1;
     p.x = Math.round(p.x * 10) / 10; p.y = Math.round(p.y * 10) / 10;
     if (isHeld(id)) { held.x = p.x; held.y = p.y; }
   }
   // tilt: a moving brick swings on its strand point with its bottom trailing behind (moving right tips it
   // clockwise), and rights itself as it settles
   for (const id of all) {
+    const v = vel[id] = { x: L(id).x - prev[id].x, y: L(id).y - prev[id].y }; motion += Math.abs(v.x) + Math.abs(v.y);
     if (isRoot(id)) continue;
     // the tilt eases toward the drag and back to upright without ever swinging past it
-    const v = vel[id], want = Math.max(-22, Math.min(22, v.x * 1.6)), a = tilt[id] || 0;
-    const na = a + (want - a) * .1; tilt[id] = Math.abs(na) < .05 && Math.abs(want) < .05 ? 0 : na; motion += Math.abs(na) * .05;
+    const want = Math.max(-22, Math.min(22, v.x * 1.6)), a = tilt[id] || 0;
+    const na = a + (want - a) * .15; tilt[id] = Math.abs(na) < .05 && Math.abs(want) < .05 ? 0 : na; motion += Math.abs(na) * .05;
   }
   // a strand pulled from its lower end snaps past LBREAK
   if (held && !isRoot(held.id) && B(held.id)) for (const p of ups(B(held.id)).slice()) {
     if (!sz[p]) continue; const a = out(p), b = inn(held.id), dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
     // while it stretches, the strand tugs the brick above toward the one being pulled off, a little way at most
-    if (d > LMAX && !isRoot(p) && vel[p] && start[p]) {
-      const k = (d - LMAX) / d * TUG, P = L(p), s0 = start[p];
-      vel[p].x += dx * k; vel[p].y += dy * k;
+    if (d > LMAX && !isRoot(p) && start[p]) {
+      const k = (d - LMAX) / d * TUG, P = L(p), s0 = start[p], bx = P.x, by = P.y;
+      P.x += dx * k; P.y += dy * k;
       const ox = P.x - s0.x, oy = P.y - s0.y, o = Math.hypot(ox, oy);
-      if (o > TUG_MAX) { P.x = s0.x + ox / o * TUG_MAX; P.y = s0.y + oy / o * TUG_MAX; vel[p].x *= .5; vel[p].y *= .5; }
+      if (o > TUG_MAX) { P.x = s0.x + ox / o * TUG_MAX; P.y = s0.y + oy / o * TUG_MAX; }
+      motion += Math.abs(P.x - bx) + Math.abs(P.y - by);
     }
     if (d >= LBREAK) {
       // the two broken ends whip back into their bricks
