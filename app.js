@@ -147,7 +147,7 @@ function saveHTML(s, saved) {
       ${SV.strategies.length ? `<select id="srvSel" style="width:auto;min-height:34px" aria-label="Open a saved strategy"><option value="">Open saved…</option>${SV.strategies.map(r => `<option value="${esc(r.id)}"${r.id === CUR_ID ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : ''}
       ${cur ? '<button class="btn small" type="button" data-sdel>Delete this one</button>' : ''}</div>`;
   }
-  return `<p class="hint">${Store.available() ? '<button class="btn link" type="button" data-signin>Sign in</button> to keep strategies, price files and results across devices. Until then, strategies stay in this browser.' : 'Strategies saved here stay in this browser.'}</p>
+  return `<p class="hint">${Store.available() ? '<a href="/#signup">Create an account</a> to keep strategies, price files and results across devices. Until then, strategies stay in this browser.' : 'Strategies saved here stay in this browser.'}</p>
     <div class="row-actions"><button class="btn small" type="button" data-save>Save “${esc(s.name || 'strategy')}”</button>
       ${Object.keys(saved).length ? `<select id="savedSel" style="width:auto;min-height:34px"><option value="">Open saved…</option>${Object.keys(saved).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select><button class="btn small" type="button" data-delsaved>Delete</button>` : ''}</div>`;
 }
@@ -344,7 +344,6 @@ $('#builder').addEventListener('click', e => {
   else if (b.dataset.save != null || b.dataset.savenow != null) saveNow(false);
   else if (b.dataset.savenew != null) saveNow(true);
   else if (b.dataset.delsaved != null) { const k = $('#savedSel').value; if (!k) return toast('Choose a saved strategy first.'); const all = savedList(); delete all[k]; try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (err) {} renderBuilder(); toast('Deleted “' + k + '”.'); }
-  else if (b.dataset.signin != null) openAuth('in');
   else if (b.dataset.ssave != null) saveNow(false);
   else if (b.dataset.ssaveas != null) saveNow(true);
   else if (b.dataset.sdel != null) confirmClick(b, () => {
@@ -425,7 +424,7 @@ function openDataPicker() {
   };
   walk(null, 0);
   if (sampleHidden()) rows.push(`<li><button type="button" data-restoresample style="padding-left:12px"><span class="ic">${I.file}</span>Bring back the simulated sample<span class="meta">not real prices</span></button></li>`);
-  if (!its.length) rows.push(`<li class="grp">${USER ? 'No uploaded files yet.' : 'Files you upload stay until you close the tab. Sign in to keep them.'}</li>`);
+  if (!its.length) rows.push(`<li class="grp">${USER ? 'No uploaded files yet.' : 'Files you upload stay until you close the tab. An account keeps them.'}</li>`);
   $('#dataList').innerHTML = rows.join(''); $('#dataDlg').showModal();
 }
 $('#dataPick').addEventListener('click', openDataPicker);
@@ -467,7 +466,7 @@ $('#fileForm').addEventListener('submit', async e => {
 });
 $('#fileUse').addEventListener('click', () => { const id = FILE_OPEN; $('#fileDlg').close(); useDataset(id).then(() => showView('work')); });
 $('#fileDel').addEventListener('click', e => confirmClick(e.currentTarget, () => { $('#fileDlg').close(); deleteItem('datasets', FILE_OPEN); }));
-for (const id of ['#fileDlg', '#dataDlg', '#newDlg', '#stratDlg']) {
+for (const id of ['#fileDlg', '#dataDlg', '#newDlg', '#stratDlg', '#saveDlg']) {
   $(id).querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => $(id).close()));
   $(id).addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
@@ -497,7 +496,7 @@ function loadFile(f) {
     const src = detectSource(rd.result, f.name);
     if (!USER) addGuestFile(f.name, d, { source: src, size: f.size });
     renderHome();
-    if (!USER) return toast('Loaded ' + d.t.length.toLocaleString() + ' bars from ' + f.name + '.' + (Store.available() ? ' Sign in to keep files.' : ''));
+    if (!USER) return toast('Loaded ' + d.t.length.toLocaleString() + ' bars from ' + f.name + '.' + (Store.available() ? ' An account keeps files.' : ''));
     const q = storageUse();
     if (q.used + f.size > q.quota) return toast('Loaded, but not saved to your account: it would go over your ' + fmtBytes(q.quota) + ' of storage (' + fmtBytes(q.used) + ' used). Delete some files to make room.');
     toast('Loaded ' + d.t.length.toLocaleString() + ' bars. Saving to your account…');
@@ -635,27 +634,30 @@ function bindRuns() {
 
 /* ---------- accounts ---------- */
 function renderAccount() {
-  const a = $('#acct');
-  if (!Store.available()) { a.innerHTML = ''; return; }
-  a.innerHTML = USER ? `<button class="btn link" type="button" id="acctBtn" title="Account settings">${esc(USER.email || 'Account')}</button><button class="btn small" type="button" id="signOut">Sign out</button>`
-                     : `<button class="btn primary" type="button" id="signIn">Sign in</button>`;
+  // Signing in and creating an account happen on the landing page only. The top bar here holds the
+  // account links, and on the home page the tour and the Continue button (the home page has no header).
+  const a = $('#acct'), home = VIEW === 'home';
+  const go = home ? `<button class="btn link" type="button" id="tourBtn">Take the tour</button>` : '';
+  const cont = home ? `<button class="btn primary" type="button" id="openWork">${STRAT && STRAT.name ? 'Continue “' + esc(STRAT.name) + '”' : 'Open the backtester'}</button>` : '';
+  const who = !Store.available() ? `<span class="acct-note">Saved in this browser only</span>`
+    : USER ? `<button class="btn link" type="button" id="acctBtn" title="Account settings">${esc(USER.email || 'Account')}</button><button class="btn small" type="button" id="signOut">Sign out</button>`
+    : `<span class="acct-note">Saved in this browser only</span>`;
+  a.innerHTML = who + go + cont;
 }
 $('#acct').addEventListener('click', e => {
-  if (e.target.id === 'signIn') openAuth('in');
   if (e.target.id === 'acctBtn') openAuth('account');
   if (e.target.id === 'signOut') Store.signOut().then(leaveToLanding, err => toast(err.message));
+  if (e.target.id === 'tourBtn') tourStart();
+  if (e.target.id === 'openWork') showView('work');
 });
 // After signing out, fade to black and go back to the landing page, which fades in from black.
-function leaveToLanding() {
+function leaveToLanding(to = '/') {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.documentElement.classList.remove('arrive'); document.documentElement.classList.add('leave');
-  setTimeout(() => { location.href = '/'; }, reduce ? 0 : 350);
+  setTimeout(() => { location.href = to; }, reduce ? 0 : 350);
 }
-let AUTH_MODE = 'in';
+let AUTH_MODE = 'account';
 const AUTH = {
-  in: { title: 'Sign in', lead: 'Your strategies, price files and results are saved to your account.', go: 'Sign in', links: [['up', 'Create an account'], ['reset', 'Forgot password?']] },
-  up: { title: 'Create an account', lead: 'Use at least 8 characters for your password. We will email you a link to confirm the address.', go: 'Create account', links: [['in', 'I already have an account']] },
-  reset: { title: 'Reset your password', lead: 'We will email you a link to choose a new password.', go: 'Send reset link', links: [['in', 'Back to sign in']] },
   newpw: { title: 'Choose a new password', lead: 'Enter a new password for your account.', go: 'Save password', links: [] },
   account: { title: 'Your account', lead: '', go: 'Change password', links: [['delete', 'Delete my account']] },
   delete: { title: 'Delete your account', lead: 'This permanently deletes your account and everything saved to it: strategies, price files and results. It cannot be undone. Enter your password to confirm.', go: 'Delete my account', links: [['account', 'Cancel']] }
@@ -690,10 +692,7 @@ $('#authForm').addEventListener('submit', async e => {
     if (!ok) { go.classList.remove('nope'); void go.offsetWidth; go.classList.add('nope'); } };
   go.disabled = true;
   try {
-    if (AUTH_MODE === 'in') { await Store.signIn(email, pw); $('#authDlg').close(); toast('Signed in.'); }
-    else if (AUTH_MODE === 'up') { const r = await Store.signUp(email, pw); if (r.needsConfirm) say('Check your inbox for a confirmation link, then sign in here.', true); else { $('#authDlg').close(); toast('Account created.'); } }
-    else if (AUTH_MODE === 'reset') { await Store.resetPassword(email); say('If that email has an account, a reset link is on its way.', true); }
-    else if (AUTH_MODE === 'newpw') { await Store.updatePassword(pw); $('#authDlg').close(); toast('Password updated.'); }
+    if (AUTH_MODE === 'newpw') { await Store.updatePassword(pw); $('#authDlg').close(); toast('Password updated.'); }
     else if (AUTH_MODE === 'account') { openAuth('newpw'); go.disabled = false; return; }
     else if (AUTH_MODE === 'delete') {
       say('Deleting your files and account…', true);
@@ -733,7 +732,7 @@ async function refreshAll() {
 }
 function onAuth(event, user) {
   const changed = (user && user.id) !== (USER && USER.id);
-  USER = user; renderAccount();
+  USER = user; renderAccount(); renderHome();
   if (event === 'PASSWORD_RECOVERY') openAuth('newpw');
   if (changed) refreshAll();
 }
@@ -917,7 +916,7 @@ function secHTML(sec) {
   const local = sec === 'strategies' && USER ? Object.keys(savedList()).length : 0;
   const imp = local ? `<p class="box-note">${plural(local, 'strategy is', 'strategies are')} saved only in this browser. <button class="btn link" type="button" data-act="import" style="min-height:0">Add ${local === 1 ? 'it' : 'them'} to your account</button></p>` : '';
   const empty = its.length || fs.length ? '' : `<li class="empty-note">${sec === 'strategies'
-    ? 'No saved strategies yet. Build one in the backtester and press Save' + (USER ? '.' : ' to keep it in this browser.')
+    ? 'No saved strategies yet. Build one in the backtester and press Save' + (USER ? '. Make folders and drag things into them to keep it all tidy.' : ' to keep it in this browser.')
     : 'No CSVs yet. Upload one, or drop a file anywhere on this page.'}</li>`;
   const quota = sec === 'datasets' && USER ? quotaHTML() : '';
   return `<section class="box" id="sec-${sec}" data-sec="${sec}" aria-labelledby="h-${sec}"><div class="box-head"><h2 id="h-${sec}">${S.title}</h2><span class="count">${plural(its.length, S.one, S.many)}</span><div class="tools">${tools}</div></div>${quota}${note}${imp}
@@ -925,12 +924,9 @@ function secHTML(sec) {
 }
 function renderHome() {
   const h = $('#home'); if (!h || VIEW !== 'home') return;
-  const lead = USER ? 'Your strategies and price files, saved to your account. Make folders and drag things into them to keep it all tidy.'
-    : 'You are using Caffeine without an account, so strategies and folders stay in this browser and CSVs last until you close the tab.' + (Store.available() ? ' <button class="btn link" type="button" data-signin style="min-height:0">Sign in</button> to keep everything.' : '');
-  h.innerHTML = `<div class="home-head"><div><h2 class="hello" id="homeTitle">${USER ? 'Welcome back' : 'Your workspace'}</h2><p>${lead}</p></div>
-    <div class="acts"><button class="btn link" type="button" id="tourBtn">Take the tour</button><button class="btn primary" type="button" id="openWork">${STRAT && STRAT.name ? 'Continue “' + esc(STRAT.name) + '”' : 'Open the backtester'}</button></div></div>
-    <div class="cols">${secHTML('strategies')}${secHTML('datasets')}</div>`;
-  h.innerHTML = `<div class="home-main">${h.innerHTML}</div>${statsHTML()}`;
+  renderAccount();
+  h.innerHTML = `<div class="home-main"><h2 class="sr-only" id="homeTitle">${USER ? 'Your workspace' : 'Your workspace, saved in this browser'}</h2>
+    <div class="cols">${secHTML('strategies')}${secHTML('datasets')}</div></div>${statsHTML()}`;
   fillStats();
   const r = h.querySelector('input.ren'); if (r) { r.focus(); r.select(); }
 }
@@ -941,6 +937,7 @@ const TAB_HASH = { strategy: '#backtest', settings: '#settings', results: '#resu
 const hashTab = h => Object.keys(TAB_HASH).find(k => TAB_HASH[k] === h);
 let TAB = hashTab(location.hash) || 'strategy';
 const tabHash = () => TAB_HASH[TAB];
+let VIEW_WAS = VIEW, WORKED = false, TI = -1; // TI: the tour's step, -1 when the tour is not running
 function showView(v, push = true, tab) {
   VIEW = v; if (tab) TAB = tab; const de = document.documentElement;
   de.classList.toggle('view-home', v === 'home'); de.classList.toggle('view-work', v === 'work');
@@ -951,7 +948,11 @@ function showView(v, push = true, tab) {
   document.title = v === 'home' ? 'Caffeine · Home' : 'Caffeine · ' + { strategy: 'Strategy', settings: 'Trade settings', results: 'Results' }[TAB];
   document.querySelectorAll('#workTabs [data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === TAB ? 'page' : 'false'));
   slideTabs();
+  const left = VIEW_WAS === 'work' && v === 'home'; VIEW_WAS = v;
+  if (v === 'work' && TI < 0) WORKED = true;   // a backtest the tour did not open
+  renderAccount();
   if (v === 'home') { renderHome(); if (USER && push) refreshLists(); }
+  if (left) maybeAskToSave();
   if (v === 'work' && TAB === 'strategy' && window.Flow) Flow.shown();
   if (v === 'work' && TAB === 'settings') requestAnimationFrame(packCards);
   pinSum();
@@ -1058,9 +1059,6 @@ function addGuestFile(name, d, extra) { GUEST_FILES.unshift(Object.assign({ id: 
 const homeEl = $('#home');
 homeEl.addEventListener('click', e => {
   const b = e.target.closest('button'), row = e.target.closest('.row');
-  if (b && b.dataset.signin != null) return openAuth('in');
-  if (b && b.id === 'tourBtn') return tourStart();
-  if (b && b.id === 'openWork') return showView('work');
   if (row && row.querySelector('input.ren')) return;
   const act = b ? b.dataset.act : row ? (row.dataset.kind === 'folder' ? 'toggle' : 'open') : null; if (!act) return;
   if (act === 'newstrat') return openNewStrategy();
@@ -1422,6 +1420,19 @@ $('#aboutDlg [data-close]').addEventListener('click', () => $('#aboutDlg').close
 $('#aboutDlg').addEventListener('click', e => { const d = e.currentTarget; if (e.target !== d) return; const r = d.querySelector('.card').getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); });
 
+/* ---------- guest: offer an account after the first real backtest ---------- */
+// A guest who leaves their first backtest that the tour did not open (back to home) is asked once to
+// create an account. Accounts are made on the landing page, so the button goes there; the strategy
+// they were working on stays in this browser and is picked up after signing in.
+const ASKED_KEY = 'caffeine.save.asked';
+function maybeAskToSave() {
+  if (USER || !Store.available() || !WORKED || TI >= 0) return;
+  try { if (localStorage.getItem(ASKED_KEY)) return; localStorage.setItem(ASKED_KEY, '1'); } catch (e) { return; }
+  $('#saveFiles').hidden = !GUEST_FILES.length;
+  $('#saveDlg').showModal(); $('#saveGo').focus();
+}
+$('#saveGo').addEventListener('click', e => { e.preventDefault(); $('#saveDlg').close(); leaveToLanding('/#signup'); });
+
 /* ---------- first-visit tour ---------- */
 const TOUR_KEY = 'caffeine.tour.done';
 const TOUR = [
@@ -1433,9 +1444,9 @@ const TOUR = [
   { view: 'work', tab: 'strategy', el: '#flow', t: 'Build the flowchart', b: 'Conditions start from a primary, like an opening range. Inside, connect bricks top to bottom: an indicator, branches such as above 50, and an action like Buy. Several branches can wire into one Buy. Click + under any brick to add the next one, drag bricks to move them, and use + Add conditions for another block.' },
   { view: 'work', tab: 'settings', el: '#builder', t: 'Trade settings', b: 'Session, costs, stops, targets and position size live on this page. Every change re-runs the test, and the bar at the bottom shows how it does.' },
   { view: 'work', tab: 'results', el: '#results', t: 'Read the results', b: 'Balance and drawdown, every trade on the price chart, and the full trade list. Signed in, you can save a result to compare it later.' },
-  { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour.' }
+  { view: 'work', el: '#homeLink', t: 'Back home any time', b: 'Click Caffeine to come back to your home page. You can replay this tour from there with Take the tour, at the top.' }
 ];
-let TI = -1;
+
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function tourSeen() { try { if (localStorage.getItem(TOUR_KEY)) return true; } catch (e) {} return !!(USER && USER.user_metadata && USER.user_metadata.tour_done); }
 function tourStart() { TI = 0; TPOS = null; $('#tour').hidden = false; tourShow(); }
