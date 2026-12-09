@@ -272,16 +272,13 @@ dialog #authGo{margin-top:4px}
 .view-home #work,.view-home .top .data{display:none}
 .view-work #home{display:none}
 #home,#work{flex:1 0 auto}
-.home{padding:clamp(24px,4vw,40px) clamp(18px,3vw,32px) 48px;display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,380px);gap:24px clamp(20px,2.5vw,32px);align-items:start}
+.home{padding:clamp(24px,3vw,32px) clamp(18px,3vw,32px) 48px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:stretch;align-content:start}
 .view-home #home{display:grid}
-.home-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px 24px;margin-bottom:28px}
-.home-head .hello{font-size:clamp(24px,3vw,32px);font-weight:500;letter-spacing:-.02em;line-height:1.15}
-.home-head>div:first-child{flex:1 1 380px}
-.home-head p{margin:6px 0 0;color:var(--mute);max-width:62ch}
-.home-head .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;margin-left:auto}
-.home-head .acts .primary{order:2}
-@media(max-width:600px){.home-head .acts .primary{order:-1}}
-.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+/* Strategies, CSV uploads and Statistics sit side by side as three equal boxes of one height. */
+.home-main,.cols{display:contents}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.acct-note{font-size:14px;color:var(--mute)}
+a.btn{display:inline-flex;align-items:center;justify-content:center}
 .box{border:1px solid var(--line);border-radius:14px;background:var(--panel);display:flex;flex-direction:column;min-height:320px;transition:border-color .15s,box-shadow .15s}
 .box-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:16px 16px 12px 20px;border-bottom:1px solid var(--line)}
 .box-head h2{font-size:17px}
@@ -335,7 +332,7 @@ dialog #authGo{margin-top:4px}
 .tour-nav{display:flex;align-items:center;gap:8px;margin-top:18px}
 .tour-nav .btn.link{color:var(--mute);font-size:13px}
 /* statistics panel */
-.stats-box{position:sticky;top:16px;min-height:0;max-height:calc(100vh - 32px);overflow:auto}
+.stats-box{min-height:0}
 .box-note.err{color:var(--down)}
 .quota{padding:12px 20px 2px;font-size:13px;color:var(--mute)}
 .quota .q-top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px}
@@ -418,9 +415,10 @@ dialog #authGo{margin-top:4px}
 #aboutDlg h3{font-size:13px;font-weight:500;color:var(--mute);margin:20px 0 0;text-transform:uppercase;letter-spacing:.06em}
 #aboutDlg .links{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;font-size:14px}
 #aboutDlg .links a{color:var(--accent);border-color:transparent}#aboutDlg .links a:hover{border-color:currentColor}
-@media(max-width:1180px){.home{grid-template-columns:minmax(0,1fr)}.stats-box{position:static;max-height:none}.scards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}}
-@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}.box{min-height:0}}
-@media(max-width:600px){.home-head .acts{margin-left:0}.box-head{padding:14px 12px 10px 16px}.tree{padding:6px 4px 10px}.tree ul{padding-left:16px}.tree ul::before{left:12px}}
+@media(max-width:1180px){.home{grid-template-columns:repeat(2,minmax(0,1fr))}.stats-box{grid-column:1/-1}.scards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}}
+@media(max-width:900px){.home{grid-template-columns:minmax(0,1fr)}.box{min-height:0}}
+@media(max-width:700px){.view-home .acct{flex-basis:100%;margin-left:0;gap:12px 16px}.view-home .acct #openWork{order:9;flex-basis:100%;margin-block:4px 0;min-height:44px}}
+@media(max-width:600px){.box-head{padding:14px 12px 10px 16px}.tree{padding:6px 4px 10px}.tree ul{padding-left:16px}.tree ul::before{left:12px}}
 @media(max-width:900px){
   .grid{grid-template-columns:minmax(0,1fr)}
   .builder{position:static;max-height:none;border-right:0;border-top:1px solid var(--line);order:2}
@@ -487,6 +485,16 @@ dialog #authGo{margin-top:4px}
   </form>
  </div>
  <p class="dlg-msg" id="authMsg" role="alert"></p>
+</dialog>
+
+<dialog id="saveDlg" aria-labelledby="saveTitle">
+ <div class="card">
+  <button class="btn x" type="button" data-close aria-label="Close">×</button>
+  <h2 id="saveTitle">Keep your work</h2>
+  <p class="hint" style="margin-top:10px">Create an account to save your strategies, price files and results, and open them on any device. The strategy you were working on comes with you.</p>
+  <p class="hint" id="saveFiles" style="margin-top:8px" hidden>CSVs uploaded on this visit don't carry over, so upload them again once you're signed in.</p>
+  <div class="row-actions" style="padding:20px 0 0;gap:10px"><a class="btn primary" href="/#signup" id="saveGo">Create an account</a><button class="btn" type="button" data-close>Not now</button></div>
+ </div>
 </dialog>
 
 <dialog id="aboutDlg" aria-labelledby="aboutTitle">
