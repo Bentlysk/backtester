@@ -174,6 +174,29 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values ('datasets', 'datasets', false, 52428800, array['text/csv', 'text/plain'])
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
+-- ---------- storage quota ----------
+-- Each account can keep up to this many bytes of uploaded CSVs. Change the number here and
+-- run the file again to raise or lower it; the app reads it from the database.
+create or replace function public.storage_quota_bytes() returns bigint
+language sql immutable set search_path = '' as $$ select 104857600::bigint $$;   -- 100 MB
+
+-- Bytes the signed-in user's files take up. Runs with the caller's rights, so it only ever
+-- sees their own files.
+create or replace function public.my_storage_used() returns bigint
+language sql stable set search_path = '' as $$
+  select coalesce(sum((o.metadata->>'size')::bigint), 0)::bigint from storage.objects o
+  where o.bucket_id = 'datasets' and (storage.foldername(o.name))[1] = (select auth.uid())::text
+$$;
+
+-- What the home page's storage meter shows.
+create or replace function public.my_storage() returns json
+language sql stable set search_path = '' as $$
+  select json_build_object('used', public.my_storage_used(), 'quota', public.storage_quota_bytes())
+$$;
+
+revoke all on function public.storage_quota_bytes(), public.my_storage_used(), public.my_storage() from public, anon;
+grant execute on function public.storage_quota_bytes(), public.my_storage_used(), public.my_storage() to authenticated;
+
 drop policy if exists "datasets: read own files" on storage.objects;
 drop policy if exists "datasets: add own files" on storage.objects;
 drop policy if exists "datasets: change own files" on storage.objects;
@@ -182,7 +205,8 @@ drop policy if exists "datasets: remove own files" on storage.objects;
 create policy "datasets: read own files" on storage.objects for select to authenticated
   using (bucket_id = 'datasets' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "datasets: add own files" on storage.objects for insert to authenticated
-  with check (bucket_id = 'datasets' and (storage.foldername(name))[1] = (select auth.uid())::text);
+  with check (bucket_id = 'datasets' and (storage.foldername(name))[1] = (select auth.uid())::text
+              and public.my_storage_used() < public.storage_quota_bytes());
 create policy "datasets: change own files" on storage.objects for update to authenticated
   using (bucket_id = 'datasets' and (storage.foldername(name))[1] = (select auth.uid())::text)
   with check (bucket_id = 'datasets' and (storage.foldername(name))[1] = (select auth.uid())::text);

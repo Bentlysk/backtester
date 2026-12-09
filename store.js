@@ -57,6 +57,8 @@ const Store = {
       throw err;
     }
   },
+  // { used, quota } in bytes, from the database. Null if it has not been updated with the latest setup.sql.
+  async storageUsage() { need(); const r = await sb.rpc('my_storage'); if (r.error) return null; return r.data; },
   async renameDataset(id, name) { need(); must(await sb.from('datasets').update({ name }).eq('id', id)); },
   async downloadDataset(row) { need(); const blob = must(await sb.storage.from('datasets').download(row.storage_path)); return await blob.text(); },
   async deleteDataset(row) {

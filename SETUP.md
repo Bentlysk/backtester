@@ -12,6 +12,9 @@ About 15 minutes. You need the Supabase project you created and your GitHub acco
    "Delete my account" and the home page's folders (a `folders` table and a `folder_id` on
    strategies and price files), and leaves your data alone. Until it has been run, the home page
    still works but hides the New folder buttons for signed-in users.
+   **December 2026 update:** run it again to switch on the per-account storage limit (100 MB of
+   CSVs each; change the number in `storage_quota_bytes()` and re-run to adjust). Until then the
+   home page's storage meter adds up file sizes itself, but the database does not enforce the limit.
    It creates the tables for strategies, price files and saved results, the private file storage,
    and the rules that let each user see only their own data. Running it again is harmless.
 
