@@ -234,7 +234,7 @@ function draw() {
     const id = n.dataset.id, w0 = was[id], w1 = n.offsetWidth, L = W.layout[id];
     if (w0 && w1 && w0 !== w1 && L) L.x = Math.round(L.x + (w0 - w1) / 2);
   });
-  place(); sizeSpace(); note(); setLens();
+  setLens(); place(); sizeSpace(); note();
 }
 // A strand's length for life: set the first time it is drawn, a little longer than the gap it spans then,
 // so a new strand is always slack and never starts out red. Lengths of strands that no longer exist go.
@@ -349,7 +349,6 @@ function tidy(silent) {
     laid.forEach(id => { W.layout[id].x += dx; });
   }
   inWorld(true);
-  if (!silent) { stage.classList.add('anim'); setTimeout(() => stage.classList.remove('anim'), 260); }
 }
 // Keep every brick inside the world. With squeeze, a layout too wide or tall is first scaled down to fit.
 function inWorld(squeeze) {
