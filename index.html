@@ -329,6 +329,14 @@ dialog #authGo{margin-top:4px}
 /* statistics panel */
 .stats-box{position:sticky;top:16px;min-height:0;max-height:calc(100vh - 32px);overflow:auto}
 .box-note.err{color:var(--down)}
+.quota{padding:12px 20px 2px;font-size:13px;color:var(--mute)}
+.quota .q-top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.quota .q-n{color:var(--ink);font-variant-numeric:tabular-nums}
+.quota .q-bar{height:6px;border-radius:999px;background:color-mix(in srgb,var(--line) 70%,transparent);overflow:hidden}
+.quota .q-bar i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .4s cubic-bezier(.2,.8,.2,1)}
+.quota.high .q-bar i{background:var(--down)}
+.quota .q-msg{margin:6px 0 0;color:var(--down)}
+@media(max-width:600px){.quota{padding:10px 16px 2px}}
 .pick{padding:12px 20px 4px;border-bottom:1px solid var(--line)}
 .pick-l{font-size:13px;color:var(--mute);margin:4px 0 8px}
 .pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
@@ -450,7 +458,7 @@ dialog #authGo{margin-top:4px}
 
 <footer class="sitefoot">
   <span>Hypothetical results for research only, not financial advice.</span>
-  <nav aria-label="Legal"><a href="/" id="aboutLink" aria-haspopup="dialog">About</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="mailto:brwboyd@outlook.com">Contact</a></nav>
+  <nav aria-label="Legal"><a href="/" id="aboutLink" aria-haspopup="dialog">About</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="privacy.html#cookies" data-cookie-settings hidden>Cookies</a><a href="mailto:brwboyd@outlook.com">Contact</a></nav>
 </footer>
 
 <div class="drop" id="drop">Drop a CSV to load it</div>
@@ -557,6 +565,7 @@ dialog #authGo{margin-top:4px}
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
+<script src="consent.js"></script>
 <script src="popgrow.js"></script>
 <script src="config.js"></script>
 <script src="store.js"></script>

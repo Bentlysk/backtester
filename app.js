@@ -249,6 +249,28 @@ function persist() { try { localStorage.setItem('bt.current', JSON.stringify(STR
 
 /* ---------- saving: a clear Save button, then every later edit saves itself ---------- */
 const LOAD_ERR = {};
+// Storage meter: how much of the account's CSV allowance is used. The database (setup.sql) holds the
+// real quota; until it has been updated, the meter adds up the file sizes against the same 100 MB.
+const QUOTA_FALLBACK = 100 * 1024 * 1024;
+let STORE_Q = null;   // { used, quota } from the database
+function storageUse() {
+  const sum = SV.datasets.reduce((n, r) => n + (+r.size_bytes || 0), 0);
+  const quota = STORE_Q && +STORE_Q.quota || QUOTA_FALLBACK, used = STORE_Q ? Math.max(0, +STORE_Q.used || 0) : sum;
+  return { used, quota, pct: used / quota * 100 };
+}
+function fetchStorage() {
+  if (!USER) { STORE_Q = null; return Promise.resolve(); }
+  return Store.storageUsage().then(q => { STORE_Q = q && typeof q === 'object' ? q : null; renderHome(); }, () => {});
+}
+const fmtBytes = v => !v ? '0 MB' : v >= 1073741824 ? (v / 1073741824).toFixed(1).replace(/\.0$/, '') + ' GB' : v >= 1048576 ? (v / 1048576).toFixed(1).replace(/\.0$/, '') + ' MB' : Math.max(1, Math.round(v / 1024)) + ' KB';
+const qPct = p => p > 0 && p < 1 ? 'under 1%' : Math.min(100, Math.round(p)) + '%';
+function quotaHTML() {
+  const { used, quota, pct } = storageUse(), full = used >= quota, high = pct >= 90;
+  const msg = full ? 'Storage is full. Delete files to upload more.' : high ? 'Almost full. Delete files you no longer need to make room.' : '';
+  return `<div class="quota${high ? ' high' : ''}"><div class="q-top"><span id="q-l">Storage used</span><span class="q-n">${fmtBytes(used)} of ${fmtBytes(quota)} · ${qPct(pct)}</span></div>
+    <div class="q-bar" role="meter" aria-labelledby="q-l" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.round(pct))}" aria-valuetext="${qPct(pct)} of ${fmtBytes(quota)} used"><i style="width:${Math.min(100, pct > 0 ? Math.max(pct, 1.5) : 0).toFixed(1)}%"></i></div>
+    ${msg ? `<p class="q-msg">${msg}</p>` : ''}</div>`;
+}
 let GUEST_CUR = null, saveT = 0, SAVING = false, SAVE_ERR = '';
 const sameSpec = (a, b) => { try { return JSON.stringify(BT.normalize(clone(a))) === JSON.stringify(BT.normalize(clone(b))); } catch (e) { return false; } };
 function savedRow() { return USER && CUR_ID ? SV.strategies.find(r => r.id === CUR_ID) || null : null; }
@@ -476,10 +498,12 @@ function loadFile(f) {
     if (!USER) addGuestFile(f.name, d, { source: src, size: f.size });
     renderHome();
     if (!USER) return toast('Loaded ' + d.t.length.toLocaleString() + ' bars from ' + f.name + '.' + (Store.available() ? ' Sign in to keep files.' : ''));
+    const q = storageUse();
+    if (q.used + f.size > q.quota) return toast('Loaded, but not saved to your account: it would go over your ' + fmtBytes(q.quota) + ' of storage (' + fmtBytes(q.used) + ' used). Delete some files to make room.');
     toast('Loaded ' + d.t.length.toLocaleString() + ' bars. Saving to your account…');
     Store.uploadDataset(f, { name: f.name.slice(0, 200), symbol: (d.symbol || '').slice(0, 20) || null, bar_seconds: d.barSec, bar_count: d.t.length,
       first_bar: new Date(d.t[0] * 1000).toISOString(), last_bar: new Date(d.t[d.t.length - 1] * 1000).toISOString(), size_bytes: f.size, source: src })
-      .then(row => { SV.datasets.unshift(row); if (RAW === d) CUR_DS = row; renderDataSel(); renderHome(); toast('Saved ' + f.name + ' to your account.'); },
+      .then(row => { SV.datasets.unshift(row); if (STORE_Q) STORE_Q.used = +STORE_Q.used + f.size; if (RAW === d) CUR_DS = row; renderDataSel(); renderHome(); fetchStorage(); toast('Saved ' + f.name + ' to your account.'); },
             err => toast('Loaded, but not saved to your account: ' + err.message));
   };
   rd.onerror = () => toast('Could not read that file.');
@@ -643,7 +667,7 @@ function openAuth(mode, msg) {
   $('#pwRow').style.display = mode === 'reset' || mode === 'account' ? 'none' : ''; $('#authPw').required = mode !== 'reset' && mode !== 'account';
   $('#pwLabel').firstChild.textContent = mode === 'delete' ? 'Your password' : mode === 'newpw' ? 'New password' : 'Password';
   $('#authPw').autocomplete = mode === 'in' || mode === 'delete' ? 'current-password' : 'new-password'; $('#authPw').value = '';
-  if (mode === 'account') $('#authLead').textContent = 'Signed in as ' + (USER ? USER.email : '') + '. ' + plural(SV.strategies.length, 'strategy', 'strategies') + ', ' + plural(SV.datasets.length, 'price file') + ' and ' + plural(SV.runs.length, 'saved result') + '.';
+  if (mode === 'account') $('#authLead').textContent = 'Signed in as ' + (USER ? USER.email : '') + '. ' + plural(SV.strategies.length, 'strategy', 'strategies') + ', ' + plural(SV.datasets.length, 'price file') + ' and ' + plural(SV.runs.length, 'saved result') + '. Storage: ' + fmtBytes(storageUse().used) + ' of ' + fmtBytes(storageUse().quota) + ' used (' + qPct(storageUse().pct) + ').';
   $('#authGo').classList.toggle('danger', mode === 'delete');
   $('#legal').style.display = mode === 'up' ? '' : 'none';
   $('#authLinks').innerHTML = m.links.map(([k, t]) => `<button class="btn link" type="button" data-mode="${k}">${esc(t)}</button>`).join('');
@@ -685,12 +709,12 @@ function refreshLists() {
   refreshing = Promise.allSettled([Store.listStrategies(), Store.listDatasets()]).then(([a, b]) => {
     if (a.status === 'fulfilled') { SV.strategies = a.value || []; LOAD_ERR.strategies = ''; } else LOAD_ERR.strategies = a.reason.message;
     if (b.status === 'fulfilled') { SV.datasets = b.value || []; LOAD_ERR.datasets = ''; } else LOAD_ERR.datasets = b.reason.message;
-    refreshing = null; renderHome();
+    refreshing = null; renderHome(); fetchStorage();
   });
   return refreshing;
 }
 async function refreshAll() {
-  if (!USER) { SV.strategies = []; SV.datasets = []; SV.runs = []; SV.folders = []; CUR_ID = null; CUR_DS = null; G = gState(); }
+  if (!USER) { SV.strategies = []; SV.datasets = []; SV.runs = []; SV.folders = []; CUR_ID = null; CUR_DS = null; STORE_Q = null; G = gState(); }
   else {
     // Folders need the latest setup.sql; until it has been run the home page simply works without them.
     const fl = Store.listFolders().then(r => { FOLDERS_OK = true; return r || []; }, () => { FOLDERS_OK = false; return []; });
@@ -702,6 +726,7 @@ async function refreshAll() {
     if (!CUR_ID) { let k = ''; try { k = localStorage.getItem('bt.curId') || ''; } catch (e) {} if (SV.strategies.some(r => r.id === k)) CUR_ID = k; }
   }
   renderBuilder(); renderDataSel(); renderHome(); if (LAST) renderResults(LAST);
+  fetchStorage();
   if (sampleHidden() && FILE === SAMPLE_NAME) noData();
   if (!RAW && SAMPLE_META) { const c = (sampleHidden() ? dataChoices() : [{ id: 'sample' }])[0]; if (c) useDataset(c.id); }
 }
@@ -893,7 +918,8 @@ function secHTML(sec) {
   const empty = its.length || fs.length ? '' : `<li class="empty-note">${sec === 'strategies'
     ? 'No saved strategies yet. Build one in the backtester and press Save' + (USER ? '.' : ' to keep it in this browser.')
     : 'No CSVs yet. Upload one, or drop a file anywhere on this page.'}</li>`;
-  return `<section class="box" id="sec-${sec}" data-sec="${sec}" aria-labelledby="h-${sec}"><div class="box-head"><h2 id="h-${sec}">${S.title}</h2><span class="count">${plural(its.length, S.one, S.many)}</span><div class="tools">${tools}</div></div>${note}${imp}
+  const quota = sec === 'datasets' && USER ? quotaHTML() : '';
+  return `<section class="box" id="sec-${sec}" data-sec="${sec}" aria-labelledby="h-${sec}"><div class="box-head"><h2 id="h-${sec}">${S.title}</h2><span class="count">${plural(its.length, S.one, S.many)}</span><div class="tools">${tools}</div></div>${quota}${note}${imp}
     <ul class="tree" role="tree" aria-labelledby="h-${sec}">${sample}${tree(sec, null, fs, its)}${empty}</ul></section>`;
 }
 function renderHome() {
@@ -997,7 +1023,7 @@ function deleteItem(sec, id) {
   if (sec === 'strategies' && USER) return Store.deleteStrategy(id).then(() => { const nm = (SV.strategies.find(r => r.id === id) || {}).name; SV.strategies = SV.strategies.filter(r => r.id !== id); if (CUR_ID === id) CUR_ID = null; renderBuilder(); renderHome(); toast('Deleted “' + nm + '”.'); }, err => toast('Could not delete: ' + err.message));
   if (sec === 'strategies') { const all = savedList(); delete all[id]; try { localStorage.setItem('bt.saved', JSON.stringify(all)); } catch (e) {} delete G.place['s:' + id]; gSave(); renderBuilder(); renderHome(); return toast('Deleted “' + id + '”.'); }
   if (USER) { const row = SV.datasets.find(r => r.id === id); if (!row) return;
-    return Store.deleteDataset(row).then(() => { SV.datasets = SV.datasets.filter(r => r.id !== id); if (CUR_DS && CUR_DS.id === id) { CUR_DS = null; FILE = row.name + ' (deleted from account)'; updateChip(LAST); } renderDataSel(); renderHome(); toast('Deleted ' + row.name + ' from your account.'); }, err => toast('Could not delete: ' + err.message)); }
+    return Store.deleteDataset(row).then(() => { SV.datasets = SV.datasets.filter(r => r.id !== id); if (STORE_Q) STORE_Q.used = Math.max(0, STORE_Q.used - (+row.size_bytes || 0)); fetchStorage(); if (CUR_DS && CUR_DS.id === id) { CUR_DS = null; FILE = row.name + ' (deleted from account)'; updateChip(LAST); } renderDataSel(); renderHome(); toast('Deleted ' + row.name + ' from your account.'); }, err => toast('Could not delete: ' + err.message)); }
   const i = GUEST_FILES.findIndex(f => f.id === id); if (i >= 0) { const [f] = GUEST_FILES.splice(i, 1); delete GFILE_PLACE[id]; renderHome(); toast('Removed ' + f.name + '.'); }
 }
 function openStrategy(spec, name, id, gkey) { STRAT = BT.normalize(spec); if (name) STRAT.name = name; CUR_ID = id || null; GUEST_CUR = gkey || null; focusTrade = -1; renderBuilder(); scheduleRun(); showView('work', true, 'strategy'); loadStratData(STRAT); }
