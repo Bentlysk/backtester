@@ -3,7 +3,7 @@
 //
 // ▶ Paste the GA4 Measurement ID here (Google Analytics → Admin → Data streams → your stream).
 //   While it is empty, nothing loads and no cookie banner appears.
-const CAFFEINE_GA_ID = '';
+const CAFFEINE_GA_ID = 'G-TQ1GN0ZRTF';
 
 (function () {
   'use strict';
